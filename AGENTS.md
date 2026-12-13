@@ -77,6 +77,7 @@ Claude Code, Codex 등 여러 에이전트가 이 파일을 공통 지침으로 
 - 설정은 환경 변수에서 `src/config/`가 한 번 읽고 검증한다. 다른 곳에서 `process.env`를 직접 읽지 않는다
 - 정합성이 걸린 규칙(중복 제출, 순위)은 서버가 DB와 Redis에서 다시 확인한다. 클라이언트가 보낸 값을 믿지 않는다
 - 스키마 변경은 `src/db/schema.ts`를 고치고 `npm run db:generate`로 SQL을 만든다. 만들어진 SQL 파일을 손으로 고치지 않는다
+- 마이그레이션을 생성할 때 `npm run db:generate -- --name ranking_records`처럼 변경 내용을 나타내는 이름을 지정한다
 - 새 의존성은 PR 본문에 이유를 쓴다
 - 설계 선택은 `docs/decisions/NNN-제목.md`에 남긴다
 
