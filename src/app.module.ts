@@ -2,6 +2,7 @@ import { Module, type DynamicModule } from "@nestjs/common";
 import type { AppConfig } from "./config/config";
 import { ConfigModule } from "./config/config.module";
 import { DatabaseModule } from "./db/database.module";
+import { GamesModule } from "./games/games.module";
 import { HealthModule } from "./health/health.module";
 import { RedisModule } from "./redis/redis.module";
 
@@ -16,6 +17,7 @@ export class AppModule {
         DatabaseModule,
         RedisModule,
         HealthModule,
+        GamesModule,
       ],
     };
   }
