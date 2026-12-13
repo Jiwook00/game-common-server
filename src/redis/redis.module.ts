@@ -22,6 +22,7 @@ export const REDIS = Symbol("REDIS");
           // 끊긴 연결에 명령이 무한히 쌓이지 않게 한다
           maxRetriesPerRequest: 1,
           connectTimeout: 2000,
+          commandTimeout: 1000,
         });
         // 오류가 날 때마다 쓰지 않고, 끊김과 복구만 한 번씩 남긴다
         const logger = new Logger("Redis");

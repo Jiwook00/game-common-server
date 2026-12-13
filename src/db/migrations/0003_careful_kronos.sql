@@ -1,0 +1,1 @@
+CREATE INDEX "scores_game_id_idx" ON "scores" USING btree ("game_id","id");

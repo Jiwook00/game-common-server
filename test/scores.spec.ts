@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import type { Server } from "node:http";
 import type { INestApplication } from "@nestjs/common";
 import { Test } from "@nestjs/testing";
+import type { Redis } from "ioredis";
 import type { Pool } from "pg";
 import request from "supertest";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -9,16 +10,16 @@ import { AppModule } from "../src/app.module";
 import { loadConfig } from "../src/config/config";
 import { PG_POOL } from "../src/db/database.module";
 import { runMigrations } from "../src/db/migrate";
+import { REDIS } from "../src/redis/redis.module";
 import { redisUrl } from "./support/services";
 import { createTestDatabase, type TestDatabase } from "./support/test-database";
 
-const high = {
-  id: "pizza",
-  name: "피자 게임",
-  scoreOrder: "desc",
-  maxScore: 1000,
+type GameInput = {
+  id: string;
+  name: string;
+  scoreOrder: string;
+  maxScore: number;
 };
-const low = { id: "race", name: "레이스", scoreOrder: "asc", maxScore: 600 };
 const adminToken = randomBytes(32).toString("hex");
 
 describe("B 점수 제출과 기록", () => {
@@ -28,6 +29,8 @@ describe("B 점수 제출과 기록", () => {
   let pool: Pool;
   let highKey: string;
   let lowKey: string;
+  let highId: string;
+  let lowId: string;
 
   beforeEach(async () => {
     database = await createTestDatabase();
@@ -47,13 +50,38 @@ describe("B 점수 제출과 기록", () => {
     await app.init();
     server = request(app.getHttpServer() as Server);
     pool = app.get<Pool>(PG_POOL);
-    highKey = await register(high);
-    lowKey = await register(low);
+    const suffix = randomBytes(8).toString("hex");
+    highId = `pizza-${suffix}`;
+    lowId = `race-${suffix}`;
+    highKey = await register({
+      id: highId,
+      name: "피자 게임",
+      scoreOrder: "desc",
+      maxScore: 1000,
+    });
+    lowKey = await register({
+      id: lowId,
+      name: "레이스",
+      scoreOrder: "asc",
+      maxScore: 600,
+    });
   });
 
   afterEach(async () => {
     try {
-      await app?.close();
+      if (app !== undefined) {
+        const redis = app.get<Redis>(REDIS);
+        try {
+          await redis.del(
+            ...[highId, lowId].flatMap((id) => [
+              `gcs:rankings:{${id}}:order`,
+              `gcs:rankings:{${id}}:players`,
+            ]),
+          );
+        } finally {
+          await app.close();
+        }
+      }
     } finally {
       app = undefined;
       await database?.drop();
@@ -61,7 +89,7 @@ describe("B 점수 제출과 기록", () => {
     }
   });
 
-  async function register(input: typeof high): Promise<string> {
+  async function register(input: GameInput): Promise<string> {
     const response = await server
       .post("/admin/games")
       .set("Authorization", `Bearer ${adminToken}`)
@@ -186,7 +214,7 @@ describe("B 점수 제출과 기록", () => {
     const { rows } = await pool.query<{ game_id: string }>(
       "SELECT game_id FROM scores ORDER BY id",
     );
-    expect(rows.map((row) => row.game_id)).toEqual(["pizza", "race", "race"]);
+    expect(rows.map((row) => row.game_id)).toEqual([highId, lowId, lowId]);
   });
 
   it("B4 플레이어별 최고점 하나만 올라가고 desc 게임은 높은 점수가 앞선다", async () => {
@@ -360,7 +388,7 @@ describe("B 점수 제출과 기록", () => {
 
     // 폐기한 키도 바로 거절한다
     await server
-      .delete("/admin/games/pizza/key")
+      .delete(`/admin/games/${highId}/key`)
       .set("Authorization", `Bearer ${adminToken}`)
       .expect(204);
     await submit(highKey, body).expect(401);

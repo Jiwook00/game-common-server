@@ -47,6 +47,7 @@ export const scores = pgTable(
     // 같은 요청 ID의 재전송(동시 포함)이 기록을 두 번 만들지 못하게 하는 제약
     unique("scores_game_request_unique").on(table.gameId, table.requestId),
     index("scores_game_player_idx").on(table.gameId, table.playerId),
+    index("scores_game_id_idx").on(table.gameId, table.id),
     check("scores_score", sql`${table.score} >= 0`),
   ],
 );
