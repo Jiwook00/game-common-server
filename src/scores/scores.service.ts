@@ -1,9 +1,11 @@
 import { isDeepStrictEqual } from "node:util";
 import { ConflictException, Inject, Injectable } from "@nestjs/common";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { DATABASE, type Database } from "../db/database.module";
 import { scores } from "../db/schema";
 import type { Game } from "../games/game";
+import { RankingCache } from "./ranking-cache";
+import { readRankingRevision } from "./ranking-records";
 import type { ScoreSubmission } from "./score";
 
 const scoreFields = {
@@ -24,7 +26,10 @@ export type StoredScore = {
 
 @Injectable()
 export class ScoresService {
-  constructor(@Inject(DATABASE) private readonly db: Database) {}
+  constructor(
+    @Inject(DATABASE) private readonly db: Database,
+    private readonly rankings: RankingCache,
+  ) {}
 
   /**
    * 점수를 기록한다. 같은 (게임, 요청 ID)는 DB 고유 제약이 한 번만 받아 주고,
@@ -34,12 +39,24 @@ export class ScoresService {
     game: Game,
     submission: ScoreSubmission,
   ): Promise<{ score: StoredScore; created: boolean }> {
-    const [inserted] = await this.db
-      .insert(scores)
-      .values({ gameId: game.id, ...submission })
-      .onConflictDoNothing({ target: [scores.gameId, scores.requestId] })
-      .returning(scoreFields);
-    if (inserted !== undefined) return { score: inserted, created: true };
+    const saved = await this.db.transaction(async (tx) => {
+      // 먼저 잠근 뒤 ID를 발급해야 게임별 기록 ID가 커밋 순서대로 증가한다.
+      await tx.execute(
+        sql`SELECT id FROM games WHERE id = ${game.id} FOR NO KEY UPDATE`,
+      );
+      const previous = await readRankingRevision(tx, game.id);
+      const [record] = await tx
+        .insert(scores)
+        .values({ gameId: game.id, ...submission })
+        .onConflictDoNothing({ target: [scores.gameId, scores.requestId] })
+        .returning({ ...scoreFields, id: sql<string>`${scores.id}::text` });
+      return record === undefined ? undefined : { record, previous };
+    });
+    if (saved !== undefined) {
+      const { id, ...score } = saved.record;
+      await this.rankings.update(game, saved.previous, { id, ...score });
+      return { score, created: true };
+    }
 
     // 충돌했다면 처음 기록은 이미 커밋되어 있다
     const [existing] = await this.db
