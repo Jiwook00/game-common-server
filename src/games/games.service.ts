@@ -31,6 +31,21 @@ export class GamesService {
     return this.db.select(gameFields).from(games).orderBy(games.id);
   }
 
+  async updateAllowedOrigins(
+    id: string,
+    allowedOrigins: string[],
+  ): Promise<Game> {
+    if (!isGameId(id)) throw new NotFoundException("등록된 게임이 없다");
+    const [updated] = await this.db
+      .update(games)
+      .set({ allowedOrigins })
+      .where(eq(games.id, id))
+      .returning(gameFields);
+    if (updated === undefined)
+      throw new NotFoundException("등록된 게임이 없다");
+    return updated;
+  }
+
   async rotateKey(id: string): Promise<{ gameKey: string }> {
     const gameKey = createGameKey();
     await this.setKeyHash(id, hashCredential(gameKey).toString("hex"));

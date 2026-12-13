@@ -6,7 +6,7 @@ import {
   type CanActivate,
   type ExecutionContext,
 } from "@nestjs/common";
-import type { Request } from "express";
+import type { Request, Response } from "express";
 import { GAME_KEY_PATTERN } from "./game-key";
 import type { Game } from "./game";
 import { GamesService } from "./games.service";
@@ -33,6 +33,24 @@ export class GameKeyGuard implements CanActivate {
       throw new ForbiddenException();
     }
     request.game = game;
+    return true;
+  }
+}
+
+@Injectable()
+export class GameOriginGuard implements CanActivate {
+  canActivate(context: ExecutionContext): boolean {
+    const http = context.switchToHttp();
+    const request = http.getRequest<GameRequest>();
+    const response = http.getResponse<Response>();
+    response.vary("Origin");
+
+    const origin = request.headers.origin;
+    if (origin === undefined) return true;
+    if (!request.game?.allowedOrigins.includes(origin)) {
+      throw new ForbiddenException("게임에 등록되지 않은 출처다");
+    }
+    response.setHeader("Access-Control-Allow-Origin", origin);
     return true;
   }
 }

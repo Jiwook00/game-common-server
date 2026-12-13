@@ -9,17 +9,25 @@ import {
 } from "@nestjs/common";
 import type { Response } from "express";
 import type { Game } from "../games/game";
-import { CurrentGame, GameKeyGuard } from "../games/game-key.guard";
+import {
+  CurrentGame,
+  GameKeyGuard,
+  GameOriginGuard,
+} from "../games/game-key.guard";
+import { GamePreflight } from "./game-preflight";
 import { parseScoreSubmission, type ScoreSubmission } from "./score";
 import { ScoresService, type StoredScore } from "./scores.service";
 
 @Controller("scores")
-@UseGuards(GameKeyGuard)
 export class ScoresController {
   constructor(private readonly scores: ScoresService) {}
 
+  @GamePreflight("POST")
+  options(): void {}
+
   /** 새 기록은 201, 같은 요청 ID의 재전송은 처음 기록을 200으로 돌려준다 */
   @Post()
+  @UseGuards(GameKeyGuard, GameOriginGuard)
   @Header("Cache-Control", "no-store")
   async submit(
     @CurrentGame() game: Game,

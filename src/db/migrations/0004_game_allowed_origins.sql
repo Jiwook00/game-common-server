@@ -1,0 +1,1 @@
+ALTER TABLE "games" ADD COLUMN "allowed_origins" text[] DEFAULT '{}'::text[] NOT NULL;
