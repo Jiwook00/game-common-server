@@ -13,9 +13,18 @@ for service in server postgres redis; do
   fi
 done
 
+# 저장소의 마지막 마이그레이션까지 적용됐는지 본다(개수와 마지막 항목의 시각).
+# 이력이 한 건만 있어도 /health의 SELECT 1은 성공하므로 /health만으로는 알 수 없다
+expected=$(node -e '
+  const { entries } = require("./src/db/migrations/meta/_journal.json");
+  process.stdout.write(`${entries.length}|${entries.at(-1).when}`);
+')
 migrated=$(compose "$@" exec -T postgres psql -U gcs -d gcs -Atq \
-  -c 'SELECT count(*) > 0 FROM drizzle.__drizzle_migrations;')
-test "$migrated" = t
+  -c "SELECT count(*) || '|' || max(created_at) FROM drizzle.__drizzle_migrations;")
+if [ "$migrated" != "$expected" ]; then
+  echo "F4 실패: 마이그레이션 이력(개수|마지막) $migrated, 저장소 $expected" >&2
+  exit 1
+fi
 
 root_ca=$(mktemp)
 trap 'rm -f "$root_ca"' EXIT
