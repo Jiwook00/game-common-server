@@ -15,6 +15,7 @@
     "db:migrate": "npm run build && node dist/db/migrate.js",
     "rankings:rebuild": "npm run build && node dist/scores/rebuild-rankings.js",
     "loadtest": "bash loadtest/run.sh",
+    "loadtest:stress": "SCENARIO=stress bash loadtest/run.sh",
     "test": "vitest run",
     "test:watch": "vitest",
     "format": "prettier --write .",

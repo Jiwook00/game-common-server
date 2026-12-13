@@ -56,6 +56,7 @@ Claude Code, Codex 등 여러 에이전트가 이 파일을 공통 지침으로 
 | `npm run db:migrate`        | 마이그레이션을 적용한다                                                                                 |
 | `docker compose up --build` | 서버·PostgreSQL·Redis를 한 번에 띄운다(서버가 뜰 때 마이그레이션을 적용)                                |
 | `npm run loadtest`          | 부하 테스트(준비 → k6 → 정합성 검증). 손으로 돌리고 CI에는 없다. [docs/load-test.md](docs/load-test.md) |
+| `npm run loadtest:stress`   | 한계 시험(1,000명이 쉬지 않고 제출). 기본 `loadtest`는 한 게임에 초당 N건을 단계별로 올린다             |
 
 ## 자동 검사
 
