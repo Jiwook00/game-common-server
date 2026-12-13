@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>반응 속도</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1>반응 속도</h1>
+        <p>
+          화면이 초록색으로 바뀌면 최대한 빨리 누르세요. 3번의 평균(ms)이고,
+          낮을수록 앞섭니다.
+        </p>
+      </header>
+
+      <div class="layout">
+        <section class="play" aria-label="게임">
+          <label class="name">
+            <span>플레이어</span>
+            <input
+              id="player"
+              maxlength="24"
+              pattern="[A-Za-z0-9_.:@\-]{1,24}"
+              placeholder="player-1"
+              autocomplete="off"
+              spellcheck="false"
+              required
+            />
+          </label>
+
+          <div id="pad" role="button" tabindex="0" data-state="ready">
+            <span id="pad-label">눌러서 시작</span>
+          </div>
+
+          <ol id="rounds" aria-label="라운드 기록">
+            <li>—</li>
+            <li>—</li>
+            <li>—</li>
+          </ol>
+
+          <p id="status" role="status"></p>
+          <button id="retry" type="button" hidden>다시 보내기</button>
+        </section>
+
+        <section class="board" aria-label="랭킹">
+          <h2>랭킹</h2>
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">순위</th>
+                <th scope="col">플레이어</th>
+                <th scope="col">평균</th>
+              </tr>
+            </thead>
+            <tbody id="rankings"></tbody>
+          </table>
+          <p id="board-note"></p>
+        </section>
+      </div>
+    </main>
+    <script type="module" src="game.js"></script>
+  </body>
+</html>
