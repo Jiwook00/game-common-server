@@ -45,6 +45,8 @@ const uniqueSubmits = new Counter("unique_submits");
 const resendPairs = new Counter("resend_pairs");
 const resendMismatch = new Counter("resend_mismatch");
 const status5xx = new Counter("status_5xx");
+const status503 = new Counter("status_503");
+const missingRetryAfter = new Counter("missing_retry_after");
 const status4xx = new Counter("status_4xx");
 const networkErrors = new Counter("network_errors");
 const retries = new Counter("retries");
@@ -113,14 +115,18 @@ function recordSubmit(response) {
   submitDuration.add(response.timings.duration);
   const failed = response.status !== 201 && response.status !== 200;
   submitFailed.add(failed);
-  if (failed) recordStatus(response.status);
+  if (failed) recordStatus(response);
   return !failed;
 }
 
-function recordStatus(status) {
+function recordStatus({ status, headers }) {
   if (status === 0) networkErrors.add(1);
   else if (status >= 500) status5xx.add(1);
   else status4xx.add(1);
+  if (status === 503) {
+    status503.add(1);
+    missingRetryAfter.add(headers["Retry-After"] ? 0 : 1);
+  }
 }
 
 function readRanking(playerId) {
@@ -131,7 +137,7 @@ function readRanking(playerId) {
   rankingRequests.add(1);
   rankingDuration.add(response.timings.duration);
   rankingFailed.add(response.status !== 200);
-  if (response.status !== 200) recordStatus(response.status);
+  if (response.status !== 200) recordStatus(response);
 }
 
 function required(name) {
