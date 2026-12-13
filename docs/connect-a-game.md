@@ -78,12 +78,19 @@ import { createGameClient } from "./gcs-client.js";
 
 const client = createGameClient({ baseUrl, gameKey });
 
-// 게임이 끝났을 때
-await client.submitScore({
+// 게임이 끝났을 때: 보낼 본문을 requestId까지 먼저 정해 두고 보낸다
+const entry = {
   playerId: "kim",
   score: 312,
+  requestId: crypto.randomUUID(),
   metadata: { rounds: [300, 310, 326] },
-});
+};
+try {
+  await client.submitScore(entry);
+} catch (error) {
+  // 응답을 못 받았으면 같은 entry를 그대로 다시 보낸다(기록은 하나다)
+  await client.submitScore(entry);
+}
 
 // 랭킹 화면을 그릴 때(playerId를 주면 Top 10 밖이어도 내 순위가 온다)
 const { rankings, me } = await client.getRankings({
@@ -92,7 +99,7 @@ const { rankings, me } = await client.getRankings({
 });
 ```
 
-게임 ID는 어디에도 쓰지 않는다. 키가 곧 게임이다. `submitScore`는 `requestId`를 생략하면 제출마다 새로 만든다. 같은 `requestId`로 다시 보내도 기록은 하나이므로, 응답을 못 받았을 때는 그 `requestId`를 직접 넘겨 다시 보내면 된다(샘플 게임의 "다시 보내기" 버튼이 이렇게 한다).
+게임 ID는 어디에도 쓰지 않는다. 키가 곧 게임이다. 같은 `requestId`로 다시 보내도 기록은 하나이므로, 응답을 못 받았을 때는 **처음과 같은 본문**(플레이어·점수·메타데이터·`requestId`)을 그대로 다시 보낸다. 내용이 하나라도 다르면 409다. 그래서 `requestId`는 보내기 전에 만들어 본문과 함께 보관한다. `submitScore`는 `requestId`를 생략하면 안에서 새로 만들지만, 그 값은 응답으로만 알 수 있어 응답을 놓치면 다시 보낼 수 없다. 샘플 게임은 [`outbox.js`](../examples/sample-game/outbox.js)에 본문을 확정해 두고 "다시 보내기" 버튼이 그대로 보낸다.
 
 ## 3. 게임을 열고 첫 점수를 올린다
 
