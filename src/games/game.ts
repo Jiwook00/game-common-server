@@ -1,11 +1,13 @@
 import { BadRequestException } from "@nestjs/common";
 import { games } from "../db/schema";
+import { parseAllowedOrigins } from "./allowed-origins";
 
 export const gameFields = {
   id: games.id,
   name: games.name,
   scoreOrder: games.scoreOrder,
   maxScore: games.maxScore,
+  allowedOrigins: games.allowedOrigins,
 };
 
 export type Game = Pick<typeof games.$inferSelect, keyof typeof gameFields>;
@@ -22,7 +24,10 @@ export function parseGame(body: unknown): Game {
   if (typeof body !== "object" || body === null || Array.isArray(body)) {
     throw new BadRequestException("게임 정보를 JSON 객체로 보내야 한다");
   }
-  const { id, name, scoreOrder, maxScore } = body as Record<string, unknown>;
+  const { id, name, scoreOrder, maxScore, allowedOrigins } = body as Record<
+    string,
+    unknown
+  >;
   if (!isGameId(id)) {
     throw new BadRequestException(
       "id는 영문 소문자와 숫자, 사이에 들어가는 하이픈을 포함해 1~64자여야 한다",
@@ -49,5 +54,12 @@ export function parseGame(body: unknown): Game {
       "maxScore는 0~2147483647 사이의 정수여야 한다",
     );
   }
-  return { id, name: name.trim(), scoreOrder, maxScore };
+  return {
+    id,
+    name: name.trim(),
+    scoreOrder,
+    maxScore,
+    allowedOrigins:
+      allowedOrigins === undefined ? [] : parseAllowedOrigins(allowedOrigins),
+  };
 }

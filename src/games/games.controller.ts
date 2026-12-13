@@ -6,10 +6,12 @@ import {
   Header,
   HttpCode,
   Param,
+  Patch,
   Post,
   UseGuards,
 } from "@nestjs/common";
 import { AdminTokenGuard } from "./admin-token.guard";
+import { parseAllowedOriginsUpdate } from "./allowed-origins";
 import { CurrentGame, GameKeyGuard } from "./game-key.guard";
 import { parseGame, type Game } from "./game";
 import { GamesService } from "./games.service";
@@ -28,6 +30,14 @@ export class AdminGamesController {
   @Get()
   list(): Promise<Game[]> {
     return this.games.list();
+  }
+
+  @Patch(":gameId/allowed-origins")
+  updateAllowedOrigins(
+    @Param("gameId") id: string,
+    @Body() body: unknown,
+  ): Promise<Game> {
+    return this.games.updateAllowedOrigins(id, parseAllowedOriginsUpdate(body));
   }
 
   @Post(":gameId/key")

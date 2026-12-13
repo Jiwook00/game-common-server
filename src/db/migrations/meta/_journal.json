@@ -29,6 +29,13 @@
       "when": 1797146647834,
       "tag": "0003_ranking_records",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1797147374590,
+      "tag": "0004_game_allowed_origins",
+      "breakpoints": true
     }
   ]
 }

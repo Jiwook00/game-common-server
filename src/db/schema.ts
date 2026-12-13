@@ -18,6 +18,10 @@ export const games = pgTable(
     name: text().notNull(),
     scoreOrder: text("score_order", { enum: ["asc", "desc"] }).notNull(),
     maxScore: integer("max_score").notNull(),
+    allowedOrigins: text("allowed_origins")
+      .array()
+      .notNull()
+      .default(sql`'{}'::text[]`),
     keyHash: text("key_hash").unique(),
   },
   (table) => [
