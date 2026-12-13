@@ -44,6 +44,22 @@ npm run check      # 포맷 → 린트 → 타입 → 시크릿 → 테스트
 
 **등록부터 첫 점수가 랭킹에 뜨기까지 24초.** 서버가 떠 있는 상태에서 문서의 1~3단계 명령(등록, `config.js` 만들기, 정적 서버 실행)을 이어 실행하고 샘플 게임 3라운드를 눌러 평균 점수가 랭킹에 나타날 때까지다(2026-12-13, 로컬 Docker Compose, 서버를 처음 빌드해 띄우는 데는 14초가 따로 든다). 명령은 한 번에 이어 실행했으므로 사람이 복사·붙여넣는 시간은 빠져 있다. 이 PR의 `src/` 변경은 0줄이다.
 
+## 다시 배포하기
+
+[처음 배포](docs/deploy.md)를 마쳤다면 EC2에 SSH로 접속해 저장소 디렉터리에서 `git switch main && git pull --ff-only`를 실행한다. 이어 `sudo docker compose -p gcs-prod -f compose.prod.yaml up --build -d --wait`로 갱신한다. 새 서버 컨테이너는 시작할 때 마이그레이션을 적용한다. 마지막으로 내 컴퓨터에서 `curl -fsS https://game-server.dwook.co/health`를 실행해 `status: "ok"`가 돌아오는지 확인한다.
+
+```mermaid
+flowchart LR
+    Internet["인터넷"] -->|"HTTPS 443"| Proxy["Caddy"]
+    subgraph EC2["EC2 · Docker Compose"]
+        Proxy --> Server["NestJS"]
+        Server --> PostgreSQL
+        Server --> Redis
+    end
+```
+
+외부 API는 443으로 접속한다. Caddy의 80은 인증서 검증과 HTTPS 리다이렉트에 쓰인다. 서버·PostgreSQL·Redis는 Compose 네트워크에서 통신한다.
+
 ## 문서
 
 | 문서                                               | 내용                                                    |
@@ -51,6 +67,7 @@ npm run check      # 포맷 → 린트 → 타입 → 시크릿 → 테스트
 | [`docs/acceptance.md`](docs/acceptance.md)         | 합격 기준. 테스트 이름에 붙은 ID가 여기를 가리킨다      |
 | [`docs/connect-a-game.md`](docs/connect-a-game.md) | 새 게임을 붙이는 순서(등록 → 키 → 클라이언트 → 첫 점수) |
 | [`docs/scores.md`](docs/scores.md)                 | 점수 제출과 랭킹 API, 처리 흐름                         |
+| [`docs/deploy.md`](docs/deploy.md)                 | EC2 첫 배포, 검증, 비용 정리                            |
 | [`docs/decisions/`](docs/decisions/README.md)      | 결정 기록(ORM, 테스트 방식 등)                          |
 | [`AGENTS.md`](AGENTS.md)                           | 작업 방식과 규칙(사람과 AI 에이전트 공통)               |
 
