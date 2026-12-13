@@ -49,6 +49,17 @@ describe("H6 설정 검증", () => {
     ).toThrow(/DATABASE_URL/);
   });
 
+  it.each([
+    ["DATABASE_URL", "postgres:///gcs"],
+    ["DATABASE_URL", "postgresql:gcs"],
+    ["REDIS_URL", "redis://"],
+    ["REDIS_URL", "redis:6379"],
+  ])("H6 %s에 호스트가 없으면(%s) 실패한다", (name, value) => {
+    expect(() => loadConfig({ ...valid, [name]: value })).toThrow(
+      new RegExp(name),
+    );
+  });
+
   it("A5 ADMIN_TOKEN 형식이 잘못되면 토큰 원문 없이 오류를 알린다", () => {
     const invalid = "too short";
     expect(() => loadConfig({ ...valid, ADMIN_TOKEN: invalid })).toThrow(

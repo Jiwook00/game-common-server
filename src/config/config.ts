@@ -33,9 +33,14 @@ function readUrl(
     return "";
   }
   try {
-    if (!protocols.includes(new URL(value).protocol)) throw new Error();
+    const url = new URL(value);
+    // 스킴만 맞고 호스트가 없는 주소(postgres:///db 등)도 URL로는 읽힌다
+    if (!protocols.includes(url.protocol) || url.hostname === "")
+      throw new Error();
   } catch {
-    problems.push(`${name}는 ${protocols.join(" 또는 ")} 주소여야 한다`);
+    problems.push(
+      `${name}는 호스트가 있는 ${protocols.join(" 또는 ")} 주소여야 한다`,
+    );
   }
   return value;
 }
