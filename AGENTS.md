@@ -20,6 +20,7 @@ Claude Code, Codex 등 여러 에이전트가 이 파일을 공통 지침으로 
 | -------------------- | ------------------------------------------------------- |
 | `src/`               | NestJS 앱. 기능마다 모듈 폴더 하나(`health/`, `db/` 등) |
 | `src/db/`            | Drizzle 스키마, 마이그레이션 실행기, `migrations/`(SQL) |
+| `examples/`          | 게임을 붙이는 예(`sample-game/`). 서버 코드와 별개다    |
 | `test/`              | 실제 PostgreSQL·Redis에 붙는 테스트와 `support/` 도우미 |
 | `docs/acceptance.md` | 합격 기준(영역 ID)                                      |
 | `docs/decisions/`    | 결정 기록                                               |
