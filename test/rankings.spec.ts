@@ -20,7 +20,7 @@ import { RankingsService } from "../src/scores/rankings.service";
 import type { INestApplication } from "@nestjs/common";
 import type { Redis } from "ioredis";
 import type { Pool } from "pg";
-import { redisUrl, unreachable } from "./support/services";
+import { databaseUrl, redisUrl, unreachable } from "./support/services";
 import { createTestDatabase } from "./support/test-database";
 
 const adminToken = randomBytes(32).toString("hex");
@@ -60,13 +60,16 @@ describe("C Redis 랭킹", () => {
     }
   });
 
-  async function start(url: string): Promise<RunningApp> {
-    if (database === undefined) throw new Error("테스트 DB를 만들지 못했다");
+  async function start(
+    url: string,
+    databaseUrl = database?.url,
+  ): Promise<RunningApp> {
+    if (databaseUrl === undefined) throw new Error("테스트 DB를 만들지 못했다");
     const module = await Test.createTestingModule({
       imports: [
         AppModule.forRoot(
           loadConfig({
-            DATABASE_URL: database.url,
+            DATABASE_URL: databaseUrl,
             REDIS_URL: url,
             ADMIN_TOKEN: adminToken,
           }),
@@ -268,6 +271,59 @@ describe("C Redis 랭킹", () => {
       }
     },
   );
+
+  it("E15 키 캐시가 비어 있고 PostgreSQL이 연결을 거부하면 503과 Retry-After다", async () => {
+    const closed = await start(redisUrl, await unreachable(databaseUrl));
+    const key = `gcs_${randomBytes(32).toString("base64url")}`;
+    await closed.request
+      .get("/rankings")
+      .set("X-Game-Key", key)
+      .expect("Retry-After", "1")
+      .expect(503);
+    await closed.request
+      .post("/scores")
+      .set("X-Game-Key", key)
+      .send({ playerId: "a", score: 1, requestId: "refused" })
+      .expect("Retry-After", "1")
+      .expect(503);
+  });
+
+  it("E15 허용된 출처의 503 응답은 브라우저가 Retry-After를 읽을 수 있게 노출한다", async () => {
+    const origin = "https://ranking.example";
+    const id = `ranking-${randomBytes(8).toString("hex")}`;
+    gameIds.push(id);
+    const registered = await api.request
+      .post("/admin/games")
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({
+        id,
+        name: id,
+        scoreOrder: "desc",
+        maxScore: 100,
+        allowedOrigins: [origin],
+      })
+      .expect(201);
+    const { gameKey: key } = registered.body as { gameKey: string };
+    await submit(key, "a", 10);
+    const ok = await api.request
+      .get("/rankings")
+      .set("X-Game-Key", key)
+      .set("Origin", origin)
+      .expect(200);
+    expect(ok.headers["access-control-expose-headers"]).toBe("Retry-After");
+
+    await api.pool.query(
+      "ALTER TABLE scores RENAME COLUMN metadata TO unavailable",
+    );
+    const failed = await api.request
+      .get("/rankings")
+      .set("X-Game-Key", key)
+      .set("Origin", origin)
+      .expect("Retry-After", "1")
+      .expect(503);
+    expect(failed.headers["access-control-allow-origin"]).toBe(origin);
+    expect(failed.headers["access-control-expose-headers"]).toBe("Retry-After");
+  });
 
   it("E15 연결된 Redis의 랭킹 명령이 실패하면 PostgreSQL로 조회한다", async () => {
     const { id, key } = await register("desc");
@@ -554,6 +610,38 @@ describe("C Redis 랭킹", () => {
     } finally {
       replace.mockRestore();
       await api.redis.del(lock);
+    }
+  });
+
+  it("E19 잠금을 얻기 직전에 다른 서버가 재구성을 마쳤으면 다시 재구성하지 않는다", async () => {
+    const { id, key } = await register("desc");
+    await submit(key, "a", 10);
+    await submit(key, "b", 20);
+    await api.redis.del(...keys(id));
+    const other = await start(redisUrl);
+    const cache = api.app.get(RankingCache);
+    const lock = cache.lock.bind(cache);
+    const otherReplace = vi.spyOn(other.app.get(RankingCache), "replace");
+    const replace = vi.spyOn(cache, "replace");
+    // 이 서버가 Redis가 비었음을 본 뒤 잠그기 전에, 다른 서버가 재구성을 끝내고 잠금을 푼다
+    const locking = vi
+      .spyOn(cache, "lock")
+      .mockImplementationOnce(async (gameId) => {
+        await rankings(key, "", other).expect(200);
+        return lock(gameId);
+      });
+    try {
+      expect((await rankings(key)).body).toMatchObject({
+        rankings: [{ playerId: "b" }, { playerId: "a" }],
+      });
+      expect(locking).toHaveBeenCalledTimes(1);
+      expect(otherReplace).toHaveBeenCalledTimes(1);
+      expect(replace).not.toHaveBeenCalled();
+      expect(await api.redis.exists(`gcs:rankings:{${id}}:rebuild`)).toBe(0);
+    } finally {
+      locking.mockRestore();
+      replace.mockRestore();
+      otherReplace.mockRestore();
     }
   });
 });

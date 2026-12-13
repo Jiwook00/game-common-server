@@ -231,6 +231,20 @@ describe("B 점수 제출과 기록", () => {
     expect(await count()).toBe(1);
   });
 
+  it("B1 메타데이터에 -0이 있어도 같은 원문을 다시 보내면 처음 결과를 돌려준다", async () => {
+    const raw = JSON.stringify({
+      playerId: "p1",
+      requestId: "negative-zero",
+      score: 70,
+    }).replace(/}$/, ',"metadata":{"offset":-0,"nested":[-0.0,{"v":-0}]}}');
+    const send = () =>
+      submit(highKey, raw).set("Content-Type", "application/json");
+    const first = await send().expect(201);
+    const again = await send().expect(200);
+    expect(again.body).toEqual(first.body);
+    expect(await count()).toBe(1);
+  });
+
   it("B1 같은 요청 ID가 동시에 와도 기록은 1개이고 응답은 모두 같다", async () => {
     const body = entry("p1", 70);
     const responses = await Promise.all(
@@ -448,6 +462,28 @@ describe("B 점수 제출과 기록", () => {
     expect(Buffer.byteLength(JSON.stringify(exact))).toBe(1024);
     await submit(highKey, entry("a", 1, { metadata: exact })).expect(201);
     await submit(highKey, entry("a", 1, { metadata: {} })).expect(201);
+  });
+
+  it("B6 JS 숫자 범위를 넘는 메타데이터 숫자는 중첩돼 있어도 400이고, null로 기록한 요청 ID에 다시 보내도 같게 보지 않는다", async () => {
+    const raw = (requestId: string, value: string) =>
+      submit(
+        highKey,
+        `{"playerId":"a","requestId":"${requestId}","score":1,"metadata":{"v":${value}}}`,
+      ).set("Content-Type", "application/json");
+    for (const value of [
+      "1e999",
+      "-1e999",
+      '[1,{"x":1e400}]',
+      '{"y":[-1e309]}',
+    ]) {
+      await raw(`huge-${String(value.length)}`, value).expect(400);
+    }
+    expect(await count()).toBe(0);
+
+    await raw("was-null", "null").expect(201);
+    await raw("was-null", "1e999").expect(400);
+    await raw("was-null", "null").expect(200);
+    expect(await count()).toBe(1);
   });
 
   it("B7 같은 요청 ID를 다른 내용으로 쓰면 409이고 처음 기록은 그대로다", async () => {

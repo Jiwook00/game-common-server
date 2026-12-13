@@ -91,6 +91,10 @@ jobs:
             "$(openssl rand -hex 32)" "$(openssl rand -hex 32)" > .env.prod-ci)
           docker compose --env-file .env.prod-ci -p gcs-prod-ci -f compose.prod.yaml up --build -d --wait
           sh test/production-compose.sh --env-file .env.prod-ci -p gcs-prod-ci
+      - name: 기존 볼륨으로 서버를 다시 띄워도 마이그레이션이 끝까지 적용됨 (F4)
+        run: |
+          docker compose --env-file .env.prod-ci -p gcs-prod-ci -f compose.prod.yaml up --build -d --wait --force-recreate server
+          sh test/production-compose.sh --env-file .env.prod-ci -p gcs-prod-ci
       - name: 운영 설정 실패 로그 보기
         if: failure() && hashFiles('.env.prod-ci') != ''
         run: docker compose --env-file .env.prod-ci -p gcs-prod-ci -f compose.prod.yaml logs

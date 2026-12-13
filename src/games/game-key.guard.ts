@@ -51,6 +51,8 @@ export class GameOriginGuard implements CanActivate {
       throw new ForbiddenException("게임에 등록되지 않은 출처다");
     }
     response.setHeader("Access-Control-Allow-Origin", origin);
+    // 503의 Retry-After를 브라우저 코드가 읽을 수 있게 한다
+    response.setHeader("Access-Control-Expose-Headers", "Retry-After");
     return true;
   }
 }

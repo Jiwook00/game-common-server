@@ -20,6 +20,11 @@ const rules = [
   { name: "Anthropic API 키", pattern: /\bsk-ant-[A-Za-z0-9_-]{20,}/ },
   { name: "OpenAI API 키", pattern: /\bsk-(?:proj-)?[A-Za-z0-9_-]{32,}/ },
   { name: "AWS 액세스 키", pattern: /\bAKIA[0-9A-Z]{16}\b/ },
+  {
+    name: "이 서버가 발급한 게임 키",
+    // src/games/game-key.ts의 형식(gcs_ + base64url 43자). 문서의 gcs_... 자리표시자는 통과한다
+    pattern: /\bgcs_[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])/,
+  },
   { name: "개인 키", pattern: /-----BEGIN [A-Z ]*PRIVATE KEY-----/ },
   {
     name: "비밀번호가 든 DB 주소",

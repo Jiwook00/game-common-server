@@ -1,6 +1,8 @@
 // 반응 속도 게임. 3번의 평균(ms)을 점수로 올린다. 낮을수록 1등이라 게임을 scoreOrder "asc"로 등록한다.
 // 서버와 주고받는 부분은 gcs-client.js의 두 호출(submitScore, getRankings)뿐이다.
+// 제출 본문은 outbox.js에 확정해 두고, 응답을 놓치면 그대로 다시 보낸다.
 import { createGameClient, GameServerError } from "./gcs-client.js";
+import { createOutbox } from "./outbox.js";
 
 const ROUNDS = 3;
 const MAX_SCORE = 9999; // 등록한 maxScore(10000) 안에 둔다
@@ -23,8 +25,10 @@ let state = "ready";
 let goAt = 0;
 /** @type {ReturnType<typeof setTimeout> | undefined} */
 let timer;
-/** @type {{ score: number, requestId: string, rounds: number[] } | undefined} */
-let unsent;
+const outbox = createOutbox((entry) => {
+  if (client === undefined) throw new Error("서버에 연결하지 않았다");
+  return client.submitScore(entry);
+});
 
 playerInput.value = remember("player") ?? `guest-${randomSuffix()}`;
 playerInput.addEventListener("change", () => {
@@ -81,7 +85,7 @@ function press() {
 function start() {
   if (!playerInput.reportValidity()) return;
   remember("player", playerInput.value);
-  unsent = undefined;
+  outbox.clear();
   retryButton.hidden = true;
   setStatus("");
   setState("waiting", "초록색이 되면 누르세요");
@@ -99,33 +103,30 @@ async function finish() {
   const average = Math.round(
     times.reduce((sum, time) => sum + time, 0) / ROUNDS,
   );
-  unsent = {
+  // 플레이어 이름까지 여기서 확정한다. 재시도는 이 본문을 그대로 보낸다
+  outbox.hold({
+    playerId: playerInput.value,
     score: Math.min(average, MAX_SCORE),
-    requestId: crypto.randomUUID(),
-    rounds: [...times],
-  };
+    metadata: { rounds: [...times] },
+  });
   ready("한 번 더 하려면 누르세요");
   await send();
 }
 
 async function send() {
-  if (client === undefined || unsent === undefined) return;
-  const { score, requestId, rounds } = unsent;
+  const score = outbox.pending?.score;
+  if (client === undefined || score === undefined) return;
   retryButton.hidden = true;
   setStatus(`평균 ${String(score)} ms. 기록하는 중…`);
-  try {
-    await client.submitScore({
-      playerId: playerInput.value,
-      score,
-      requestId,
-      metadata: { rounds },
-    });
-    unsent = undefined;
+  const sent = await outbox.send();
+  // 그 사이 새 게임을 시작했거나 끝냈다면 이 응답으로 화면을 바꾸지 않는다
+  if (sent === undefined || !sent.latest) return;
+  if (sent.ok) {
     setStatus(`평균 ${String(score)} ms를 기록했습니다.`);
     await refresh();
-  } catch (error) {
+  } else {
     // 같은 requestId로 다시 보내므로 응답만 놓친 경우에도 기록은 하나다
-    setStatus(describe(error), true);
+    setStatus(describe(sent.error), true);
     retryButton.hidden = false;
   }
 }
@@ -212,8 +213,9 @@ function describe(error) {
   if (error instanceof GameServerError) {
     return `서버가 거절했습니다(${String(error.status)}): ${error.message}`;
   }
-  // 등록되지 않은 출처의 403도 브라우저가 응답을 막아 여기로 온다(개발자 도구 콘솔에 CORS 오류가 보인다)
-  return "서버에 연결하지 못했습니다. 서버 주소와 허용 출처를 확인하세요.";
+  // 키 오류(401)와 미등록 출처(403)도 CORS 헤더가 없어 브라우저가 응답을 막아 여기로 온다
+  // (개발자 도구 콘솔에 CORS 오류가 보인다). docs/connect-a-game.md의 "문제가 생기면" 참고
+  return "서버에 연결하지 못했습니다. 서버 주소, 게임 키, 허용 출처를 확인하세요.";
 }
 
 function last() {
