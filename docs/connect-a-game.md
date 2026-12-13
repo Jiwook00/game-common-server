@@ -96,6 +96,8 @@ const { rankings, me } = await client.getRankings({
 
 ## 3. 게임을 열고 첫 점수를 올린다
 
+![샘플 게임 화면](images/sample-game-1280.png)
+
 정적 파일이라 빌드 도구가 필요 없다. 아무 정적 서버로 `8080` 포트에서 연다.
 
 ```sh
