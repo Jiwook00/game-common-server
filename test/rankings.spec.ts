@@ -556,4 +556,36 @@ describe("C Redis 랭킹", () => {
       await api.redis.del(lock);
     }
   });
+
+  it("E19 잠금을 얻기 직전에 다른 서버가 재구성을 마쳤으면 다시 재구성하지 않는다", async () => {
+    const { id, key } = await register("desc");
+    await submit(key, "a", 10);
+    await submit(key, "b", 20);
+    await api.redis.del(...keys(id));
+    const other = await start(redisUrl);
+    const cache = api.app.get(RankingCache);
+    const lock = cache.lock.bind(cache);
+    const otherReplace = vi.spyOn(other.app.get(RankingCache), "replace");
+    const replace = vi.spyOn(cache, "replace");
+    // 이 서버가 Redis가 비었음을 본 뒤 잠그기 전에, 다른 서버가 재구성을 끝내고 잠금을 푼다
+    const locking = vi
+      .spyOn(cache, "lock")
+      .mockImplementationOnce(async (gameId) => {
+        await rankings(key, "", other).expect(200);
+        return lock(gameId);
+      });
+    try {
+      expect((await rankings(key)).body).toMatchObject({
+        rankings: [{ playerId: "b" }, { playerId: "a" }],
+      });
+      expect(locking).toHaveBeenCalledTimes(1);
+      expect(otherReplace).toHaveBeenCalledTimes(1);
+      expect(replace).not.toHaveBeenCalled();
+      expect(await api.redis.exists(`gcs:rankings:{${id}}:rebuild`)).toBe(0);
+    } finally {
+      locking.mockRestore();
+      replace.mockRestore();
+      otherReplace.mockRestore();
+    }
+  });
 });

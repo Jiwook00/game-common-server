@@ -120,6 +120,9 @@ export class RankingsService {
     const token = await this.cache.lock(game.id);
     if (token === null) return false;
     try {
+      // 잠그기 전에 다른 서버가 재구성·따라잡기를 마치고 잠금을 풀었을 수 있다.
+      // Redis가 그새 바뀌었으면 전체를 다시 읽지 않고, 호출한 쪽이 다시 읽어 본다
+      if ((await this.cache.revision(game.id)) !== from) return true;
       await this.rebuild(game);
       return true;
     } finally {
