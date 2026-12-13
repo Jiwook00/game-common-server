@@ -12,7 +12,7 @@
 #   stress: 한계 시험. VUS명이 쉬지 않고 ITERATIONS번 반복하는 닫힌 부하(npm run loadtest:stress)
 #
 # 공통: MAX_SCORE(1000000) RETRIES(0): 성공을 받지 못한 제출을 같은 requestId로 다시 보내는 횟수
-#       GAME_ID·GAME_KEY를 주면 게임을 새로 등록하지 않고 그 게임을 쓴다(MODE=read용)
+#       GAME_ID·GAME_KEY를 주면 게임을 새로 등록하지 않고 그 게임을 쓴다(stress의 MODE=read용)
 # arrival: RATES(50,100,…,400) STAGE_SECONDS(60) GAP_SECONDS(10) PLAYERS(1000)
 #          READ_EVERY(1: 제출 한 건마다 조회 한 건, 0이면 조회 없음) RESEND_EVERY(20: 5%) PRE_VUS(300) MAX_VUS(800)
 # stress:  VUS(1000) ITERATIONS(10) RESEND_EVERY(5)
@@ -23,14 +23,21 @@ cd "$(dirname "$0")/.."
 : "${BASE_URL:?BASE_URL이 없다}" "${DATABASE_URL:?DATABASE_URL이 없다}" "${REDIS_URL:?REDIS_URL이 없다}"
 export RUN_ID="${RUN_ID:-$(date +%Y%m%d%H%M%S)}"
 export SCENARIO="${SCENARIO:-arrival}"
-export MAX_SCORE="${MAX_SCORE:-1000000}" MODE="${MODE:-mixed}" RETRIES="${RETRIES:-0}"
+export MAX_SCORE="${MAX_SCORE:-1000000}" RETRIES="${RETRIES:-0}"
 case "$SCENARIO" in
   stress)
+    export MODE="${MODE:-mixed}"
     export VUS="${VUS:-1000}" ITERATIONS="${ITERATIONS:-10}" RESEND_EVERY="${RESEND_EVERY:-5}"
     K6_SCRIPT=scenario.js
     DESCRIPTION="VU ${VUS}명 × ${ITERATIONS}회, 모드 ${MODE}, 재시도 ${RETRIES}"
     ;;
   arrival)
+    # MODE는 한계 시험에만 있다. 남아 있는 MODE=read로 제출 검증이 빠지지 않게 거절한다
+    if [[ -n "${MODE:-}" ]]; then
+      echo "MODE는 SCENARIO=stress에서만 쓴다(열린 부하는 항상 제출과 조회를 함께 보낸다). MODE를 비우고 다시 실행하라: MODE=$MODE" >&2
+      exit 1
+    fi
+    export MODE=mixed
     export RATES="${RATES:-50,100,150,200,250,300,350,400}" STAGE_SECONDS="${STAGE_SECONDS:-60}"
     export GAP_SECONDS="${GAP_SECONDS:-10}" PLAYERS="${PLAYERS:-1000}" READ_EVERY="${READ_EVERY:-1}"
     export RESEND_EVERY="${RESEND_EVERY:-20}" PRE_VUS="${PRE_VUS:-300}" MAX_VUS="${MAX_VUS:-800}"

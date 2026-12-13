@@ -17,7 +17,8 @@ const scenario = env["SCENARIO"] ?? "stress";
 const resendEvery = Number(env["RESEND_EVERY"] ?? 5);
 const players = Number(env["PLAYERS"] ?? 1000);
 const maxScore = Number(env["MAX_SCORE"] ?? 1_000_000);
-const mode = env["MODE"] ?? "mixed";
+// MODE(제출만·조회만)는 한계 시험에만 있다. 열린 부하는 항상 제출하므로 제출 정합성을 늘 검증한다
+const mode = scenario === "arrival" ? "mixed" : (env["MODE"] ?? "mixed");
 const orderKey = `gcs:rankings:{${gameId}}:order`;
 const playersKey = `gcs:rankings:{${gameId}}:players`;
 
