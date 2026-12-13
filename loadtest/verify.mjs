@@ -7,6 +7,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { argv, env, exit } from "node:process";
 import { Redis } from "ioredis";
 import pg from "pg";
+import { readRejected } from "./outcomes.mjs";
 
 const baseUrl = need("BASE_URL").replace(/\/$/, "");
 const gameId = need("GAME_ID");
@@ -118,6 +119,8 @@ async function check(pool) {
   // E1 누락·중복·재전송
   if (mode !== "read") {
     const expected = await expectedRequests();
+    const retriesOn = Number(env["RETRIES"] ?? 0) > 0;
+    const rejected = await readRejected(out, expected, retriesOn);
     const records =
       /** @type {{ request_id: string, player_id: string, score: number }[]} */ (
         await query(
@@ -139,14 +142,6 @@ async function check(pool) {
         mismatched += 1;
       }
     }
-    // k6가 재시도까지 끝내 성공(201·200)을 받지 못한 요청을 남긴 줄
-    const log = await readFile(`${out}/k6-console.log`, "utf8").catch(() => "");
-    // k6 파일 로그의 msg="…" 끝에 붙은 따옴표는 요청 ID가 아니다.
-    const rejected = new Set(
-      [...log.matchAll(/GAVE_UP ([^"\s]+)/g)].flatMap(([, id]) =>
-        id === undefined ? [] : [id],
-      ),
-    );
     const missing = [...expected.keys()].filter((id) => !seen.has(id));
     const silent = missing.filter((id) => !rejected.has(id)).length;
     const unexpected = [...seen.keys()].filter((id) => !expected.has(id));
@@ -159,7 +154,6 @@ async function check(pool) {
     // 재시도가 없으면 한계를 넘겨 503을 받은 요청이 DB에 없는 것은 정상이다(다시 보내라는 응답이었다).
     // 그 판정은 오류율 기준(E10·단계 표)이 하고, 여기서는 정합성(E1)만 합격·불합격으로 가른다.
     // 재시도를 켰다면(E11) 보낸 요청이 모두 기록되고 끝내 200/201을 받지 못한 요청이 0이어야 한다
-    const retriesOn = Number(env["RETRIES"] ?? 0) > 0;
     const tag = retriesOn ? "E10·E11 " : "참고: ";
     row(
       `${tag}보낸 고유 요청 수 = DB 기록 수(재시도 ${env["RETRIES"] ?? "0"}회)`,
