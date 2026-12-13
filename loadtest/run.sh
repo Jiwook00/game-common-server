@@ -39,7 +39,8 @@ docker run --rm --add-host=host.docker.internal:host-gateway \
   -v "$PWD/loadtest:/loadtest:ro" -v "$PWD/$OUT:/out" \
   -e BASE_URL="$K6_BASE_URL" -e GAME_KEY -e RUN_ID -e VUS -e ITERATIONS \
   -e RESEND_EVERY -e MAX_SCORE -e MODE \
-  "$K6_IMAGE" run --quiet --summary-export /out/summary.json /loadtest/scenario.js |
+  "$K6_IMAGE" run --quiet --summary-export /out/summary.json \
+  --log-output=file=/out/k6-console.log /loadtest/scenario.js |
   tee "$OUT/k6.txt"
 
 echo "== 검증"

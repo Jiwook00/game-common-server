@@ -41,6 +41,9 @@ const rankingFailed = new Rate("ranking_failed");
 const uniqueSubmits = new Counter("unique_submits");
 const resendPairs = new Counter("resend_pairs");
 const resendMismatch = new Counter("resend_mismatch");
+const status5xx = new Counter("status_5xx");
+const status4xx = new Counter("status_4xx");
+const networkErrors = new Counter("network_errors");
 
 const headers = { "Content-Type": "application/json", "X-Game-Key": GAME_KEY };
 
@@ -59,9 +62,10 @@ export default function () {
 }
 
 function submit(vu, iteration, playerId) {
+  const requestId = `${RUN_ID}-v${vu}-i${iteration}`;
   const body = JSON.stringify({
     playerId,
-    requestId: `${RUN_ID}-v${vu}-i${iteration}`,
+    requestId,
     score: scoreFor(vu, iteration),
     metadata: { vu, iteration },
   });
@@ -76,19 +80,31 @@ function submit(vu, iteration, playerId) {
   if (iteration % RESEND_EVERY === 0) {
     // 같은 requestId를 동시에 두 번 보낸다. 하나는 201, 하나는 200이어야 한다
     const responses = http.batch([request, request]);
-    responses.forEach(recordSubmit);
+    responses.forEach((response) => recordSubmit(response, requestId));
     const statuses = responses.map((r) => r.status).sort();
     resendPairs.add(1);
     if (statuses[0] !== 200 || statuses[1] !== 201) resendMismatch.add(1);
   } else {
-    recordSubmit(http.post(request.url, body, request.params));
+    recordSubmit(http.post(request.url, body, request.params), requestId);
   }
 }
 
-function recordSubmit(response) {
+function recordSubmit(response, requestId) {
   submitRequests.add(1);
   submitDuration.add(response.timings.duration);
-  submitFailed.add(response.status !== 201 && response.status !== 200);
+  const failed = response.status !== 201 && response.status !== 200;
+  submitFailed.add(failed);
+  if (failed) {
+    recordStatus(response.status);
+    // verify.mjs가 이 줄로 "오류를 받은 요청"과 "조용히 사라진 요청"을 가른다
+    console.log(`FAILED_SUBMIT ${requestId} ${response.status}`);
+  }
+}
+
+function recordStatus(status) {
+  if (status === 0) networkErrors.add(1);
+  else if (status >= 500) status5xx.add(1);
+  else status4xx.add(1);
 }
 
 function readRanking(playerId) {
@@ -99,6 +115,7 @@ function readRanking(playerId) {
   rankingRequests.add(1);
   rankingDuration.add(response.timings.duration);
   rankingFailed.add(response.status !== 200);
+  if (response.status !== 200) recordStatus(response.status);
 }
 
 function required(name) {

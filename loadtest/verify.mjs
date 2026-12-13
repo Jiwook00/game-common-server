@@ -104,18 +104,47 @@ async function check(pool) {
         mismatched += 1;
       }
     }
-    const missing = [...expected.keys()].filter((id) => !seen.has(id)).length;
+    // k6가 성공(201·200)을 받지 못한 시도를 남긴 줄. 시도가 모두 실패한 요청만 "오류를 받은 요청"이다
+    /** @type {Map<string, number>} */
+    const failures = new Map();
+    const log = await readFile(`${out}/k6-console.log`, "utf8").catch(() => "");
+    for (const [, id] of log.matchAll(/FAILED_SUBMIT (\S+) \d+/g)) {
+      if (id !== undefined) failures.set(id, (failures.get(id) ?? 0) + 1);
+    }
+    const rejected = new Set(
+      [...expected]
+        .filter(
+          ([id, sent]) => (failures.get(id) ?? 0) >= (sent.resend ? 2 : 1),
+        )
+        .map(([id]) => id),
+    );
+    const missing = [...expected.keys()].filter((id) => !seen.has(id));
+    const silent = missing.filter((id) => !rejected.has(id)).length;
     const unexpected = [...seen.keys()].filter((id) => !expected.has(id));
     const duplicated = [...seen.values()].filter((n) => n > 1).length;
-    const resent = [...expected].filter(([, sent]) => sent.resend);
+    const resent = [...expected].filter(
+      ([id, sent]) => sent.resend && !rejected.has(id),
+    );
     const resentOnce = resent.filter(([id]) => seen.get(id) === 1).length;
 
     row("E1 보낸 고유 요청 수 = DB 기록 수", expected.size, records.length);
-    row("E1 누락(보냈는데 DB에 없음)", 0, missing);
+    row("E1 누락(보냈는데 DB에 없음)", 0, missing.length);
+    row("E1 성공 응답을 받았는데 DB에 없음(조용한 누락)", 0, silent);
     row("E1 보내지 않은 기록", 0, unexpected.length);
     row("E1 request_id 중복", 0, duplicated);
-    row("E1 재전송한 요청의 기록이 1개", resent.length, resentOnce);
+    row(
+      "E1 성공 응답을 받은 재전송 요청의 기록이 1개",
+      resent.length,
+      resentOnce,
+    );
     row("E1 기록 내용(플레이어·점수)이 보낸 값과 다름", 0, mismatched);
+    row("참고: 오류 응답만 받은 고유 요청", "-", rejected.size, true);
+    row(
+      "참고: 오류 응답만 받았지만 DB에 있는 요청",
+      "-",
+      [...rejected].filter((id) => seen.has(id)).length,
+      true,
+    );
   }
 
   // E2 Redis 랭킹 = DB 기준
