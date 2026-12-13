@@ -5,7 +5,15 @@ import { Test } from "@nestjs/testing";
 import { Redis } from "ioredis";
 import type { Pool } from "pg";
 import request from "supertest";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import { AppModule } from "../src/app.module";
 import { loadConfig } from "../src/config/config";
 import { PG_POOL } from "../src/db/database.module";
@@ -215,8 +223,10 @@ describe("게임 키 Redis 캐시", () => {
     const relay = proxy;
     return {
       ...started,
-      cut: () => {
+      /** 중계를 끊고 서버가 끊김을 알아챌 때까지 기다린다 */
+      cut: async () => {
         relay.cut();
+        await waitUntil(() => started.serverRedis.status !== "ready");
       },
       /** 중계를 되살리고 서버가 Redis에 다시 붙을 때까지 기다린다 */
       reconnect: async () => {
@@ -233,7 +243,7 @@ describe("게임 키 Redis 캐시", () => {
     await getGame(key).expect(200, game);
     const stale = await redis.mget(epochKey, cacheKey(key));
 
-    cut();
+    await cut();
     await admin(server.delete(`/admin/games/${game.id}/key`)).expect(204);
     await getGame(key).expect(401);
 
@@ -253,7 +263,7 @@ describe("게임 키 Redis 캐시", () => {
       server.get("/rankings").set("X-Game-Key", key).set("Origin", from);
     await getGame(key).expect(200, game);
 
-    cut();
+    await cut();
     await admin(server.patch(`/admin/games/${game.id}/allowed-origins`))
       .send({ allowedOrigins: [after] })
       .expect(200);
@@ -310,7 +320,7 @@ describe("게임 키 Redis 캐시", () => {
     await getGame(key).expect(401);
 
     // 끊긴 사이 Redis가 폐기 전 스냅샷으로 되돌아갔다
-    cut();
+    await cut();
     await redis.mset(epochKey, epoch ?? "", cacheKey(key), entry ?? "");
     await redis.expire(cacheKey(key), 60);
     await reconnect();
@@ -321,7 +331,7 @@ describe("게임 키 Redis 캐시", () => {
     const { register, getGame, admin, server, cut, reconnect, pool } =
       await startBehindProxy();
     const key = await register();
-    cut();
+    await cut();
     await admin(server.patch(`/admin/games/${game.id}/allowed-origins`))
       .send({ allowedOrigins: [origin] })
       .expect(200);
@@ -335,6 +345,24 @@ describe("게임 키 Redis 캐시", () => {
       game.id,
     ]);
     await getGame(key).expect(200, game);
+  });
+
+  it("E20 Redis가 다시 붙은 뒤 동시에 온 요청은 세대를 한 번만 새로 정한다", async () => {
+    const { register, getGame, cut, reconnect, serverRedis } =
+      await startBehindProxy();
+    const key = await register();
+    await cut();
+    await reconnect();
+    const set = vi.spyOn(serverRedis, "set");
+    try {
+      await Promise.all(
+        Array.from({ length: 20 }, () => getGame(key).expect(200, game)),
+      );
+      const bumps = set.mock.calls.filter(([name]) => name === epochKey);
+      expect(bumps).toHaveLength(1);
+    } finally {
+      set.mockRestore();
+    }
   });
 
   it("E9 등록되지 않은 키는 캐시하지 않는다", async () => {

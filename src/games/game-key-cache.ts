@@ -10,7 +10,6 @@ export const GAME_KEY_CACHE_TTL = 60;
 const EPOCH_KEY = "gcs:game-key-epoch";
 /** 세대를 바꾸지 못한 뒤 다시 시도하는 간격 */
 const RETRY_MS = 1000;
-
 /** 캐시를 읽은 결과. `epoch`는 이 읽기가 본 세대이고, DB를 읽고 채울 때 그대로 넘긴다 */
 export interface CacheLookup {
   game: Game | undefined;
@@ -34,6 +33,7 @@ export class GameKeyCache implements OnModuleInit {
   /** 믿음을 거둘 때마다 늘린다. 그 전에 보낸 읽기의 결과는 쓰지 않는다 */
   private generation = 0;
   private retryAt = 0;
+  private renewing: Promise<boolean> | undefined;
 
   constructor(@Inject(REDIS) private readonly redis: Redis) {
     // 끊긴 사이 Redis가 다른 상태(이전 스냅샷 등)로 돌아올 수 있다
@@ -102,11 +102,22 @@ export class GameKeyCache implements OnModuleInit {
     this.generation += 1;
   }
 
-  /** 믿지 않는 동안 일정 간격으로 세대를 새로 정해 본다 */
-  private async retry(): Promise<boolean> {
-    if (Date.now() < this.retryAt) return false;
-    if (!(await this.renew())) this.retryAt = Date.now() + RETRY_MS;
-    return this.trusted;
+  /**
+   * 믿지 않는 동안 일정 간격으로 세대를 새로 정해 본다. 동시에 온 요청은 진행 중인
+   * 시도 하나를 함께 기다려, 복구 때 세대를 요청 수만큼 바꾸지 않는다
+   */
+  private retry(): Promise<boolean> {
+    if (this.renewing !== undefined) return this.renewing;
+    if (Date.now() < this.retryAt) return Promise.resolve(false);
+    this.renewing = this.renew()
+      .then((renewed) => {
+        if (!renewed) this.retryAt = Date.now() + RETRY_MS;
+        return renewed;
+      })
+      .finally(() => {
+        this.renewing = undefined;
+      });
+    return this.renewing;
   }
 
   /** 새 세대를 정하고, 그 사이 끊기지 않았으면 캐시를 다시 믿는다 */
