@@ -213,8 +213,9 @@ function describe(error) {
   if (error instanceof GameServerError) {
     return `서버가 거절했습니다(${String(error.status)}): ${error.message}`;
   }
-  // 등록되지 않은 출처의 403도 브라우저가 응답을 막아 여기로 온다(개발자 도구 콘솔에 CORS 오류가 보인다)
-  return "서버에 연결하지 못했습니다. 서버 주소와 허용 출처를 확인하세요.";
+  // 키 오류(401)와 미등록 출처(403)도 CORS 헤더가 없어 브라우저가 응답을 막아 여기로 온다
+  // (개발자 도구 콘솔에 CORS 오류가 보인다). docs/connect-a-game.md의 "문제가 생기면" 참고
+  return "서버에 연결하지 못했습니다. 서버 주소, 게임 키, 허용 출처를 확인하세요.";
 }
 
 function last() {
