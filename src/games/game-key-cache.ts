@@ -10,6 +10,14 @@ export const GAME_KEY_CACHE_TTL = 60;
 const EPOCH_KEY = "gcs:game-key-epoch";
 /** 세대를 바꾸지 못한 뒤 다시 시도하는 간격 */
 const RETRY_MS = 1000;
+/** 세대가 아직 같을 때만 항목을 쓴다. 확인과 쓰기 사이에 세대가 바뀌지 않게 한 번에 한다 */
+const FILL = `
+if redis.call("GET", KEYS[1]) == ARGV[1] then
+  redis.call("SET", KEYS[2], ARGV[2], "EX", ARGV[3])
+  return 1
+end
+return 0`;
+
 /** 캐시를 읽은 결과. `epoch`는 이 읽기가 본 세대이고, DB를 읽고 채울 때 그대로 넘긴다 */
 export interface CacheLookup {
   game: Game | undefined;
@@ -73,14 +81,20 @@ export class GameKeyCache implements OnModuleInit {
     }
   }
 
-  /** DB에서 읽은 게임을 채운다. `epoch`는 DB를 읽기 전에 `read()`가 준 세대다 */
+  /**
+   * DB에서 읽은 게임을 채운다. `epoch`는 DB를 읽기 전에 `read()`가 준 세대다.
+   * 세대가 그새 바뀌었으면 쓰지 않아, 늦은 옛 세대 쓰기가 현재 항목을 덮지 못한다
+   */
   async fill(keyHash: string, game: Game, epoch: string): Promise<void> {
     if (this.redis.status !== "ready" || !this.trusted) return;
     try {
-      await this.redis.set(
+      await this.redis.eval(
+        FILL,
+        2,
+        EPOCH_KEY,
         cacheKey(keyHash),
+        epoch,
         JSON.stringify({ epoch, game }),
-        "EX",
         GAME_KEY_CACHE_TTL,
       );
     } catch {

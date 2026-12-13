@@ -190,7 +190,11 @@ describe("게임 키 Redis 캐시", () => {
     await rankings(after).expect(200);
 
     // 바뀌기 전 설정을 읽은 요청이 늦게 캐시를 채워도 새 설정이 유지된다
+    await getGame(key).expect(200, { ...game, allowedOrigins: [after] });
+    const current = await redis.get(cacheKey(key));
     await cache.fill(keyHash(key), game, epoch ?? "");
+    // 늦은 옛 세대 쓰기는 이미 채운 현재 항목을 덮지 못한다
+    expect(await redis.get(cacheKey(key))).toBe(current);
     await rankings(origin).expect(403);
     await getGame(key).expect(200, { ...game, allowedOrigins: [after] });
   });
