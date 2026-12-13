@@ -10,6 +10,7 @@ describe("H6 설정 검증", () => {
   it("H6 필수 값이 모두 있으면 설정을 돌려주고 PORT 기본값은 3000이다", () => {
     expect(loadConfig(valid)).toEqual({
       port: 3000,
+      dbPoolMax: 10,
       databaseUrl: valid.DATABASE_URL,
       redisUrl: valid.REDIS_URL,
     });
@@ -17,6 +18,17 @@ describe("H6 설정 검증", () => {
 
   it("H6 PORT를 숫자로 읽는다", () => {
     expect(loadConfig({ ...valid, PORT: "8080" }).port).toBe(8080);
+  });
+
+  it("E13 DB 풀 크기를 양의 정수로 읽고 잘못된 값은 거절한다", () => {
+    expect(loadConfig({ ...valid, DB_POOL_MAX: "25" })).toMatchObject({
+      dbPoolMax: 25,
+    });
+    for (const value of ["", "0", "1.5", "many", "9007199254740992"]) {
+      expect(() => loadConfig({ ...valid, DB_POOL_MAX: value })).toThrow(
+        /DB_POOL_MAX/,
+      );
+    }
   });
 
   it("H6 DATABASE_URL이 없으면 어느 변수가 문제인지 밝히며 실패한다", () => {

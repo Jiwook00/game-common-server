@@ -5,7 +5,7 @@ import { DATABASE, type Database } from "../db/database.module";
 import { scores } from "../db/schema";
 import type { Game } from "../games/game";
 import { RankingCache } from "./ranking-cache";
-import { readRankingRevision } from "./ranking-records";
+import { latestRecordId } from "./ranking-records";
 import type { ScoreSubmission } from "./score";
 
 const scoreFields = {
@@ -39,22 +39,44 @@ export class ScoresService {
     game: Game,
     submission: ScoreSubmission,
   ): Promise<{ score: StoredScore; created: boolean }> {
-    const saved = await this.db.transaction(async (tx) => {
-      // 먼저 잠근 뒤 ID를 발급해야 게임별 기록 ID가 커밋 순서대로 증가한다.
-      await tx.execute(
-        sql`SELECT id FROM games WHERE id = ${game.id} FOR NO KEY UPDATE`,
-      );
-      const previous = await readRankingRevision(tx, game.id);
-      const [record] = await tx
-        .insert(scores)
-        .values({ gameId: game.id, ...submission })
-        .onConflictDoNothing({ target: [scores.gameId, scores.requestId] })
-        .returning({ ...scoreFields, id: sql<string>`${scores.id}::text` });
-      return record === undefined ? undefined : { record, previous };
-    });
+    const metadata =
+      submission.metadata === null ? null : JSON.stringify(submission.metadata);
+    // 잠긴 행을 읽은 다음에만 점수 ID를 발급한다. 중복이면 saved가 비어
+    // 마지막 ID도 그대로 남는다. Redis 갱신은 이 문장이 커밋된 다음이다.
+    const {
+      rows: [saved],
+    } = await this.db.execute<
+      Omit<StoredScore, "createdAt"> & {
+        id: string;
+        previous: string;
+        createdAt: string;
+      }
+    >(sql`
+      WITH locked AS (
+        SELECT id, last_score_id FROM games WHERE id = ${game.id} FOR NO KEY UPDATE
+      ), recorded AS (
+        INSERT INTO scores (game_id, player_id, request_id, score, metadata)
+        SELECT id, ${submission.playerId}, ${submission.requestId}, ${submission.score}, ${metadata}::jsonb
+        FROM locked
+        ON CONFLICT (game_id, request_id) DO NOTHING
+        RETURNING id, player_id, request_id, score, metadata, created_at
+      )
+      UPDATE games
+      SET last_score_id = recorded.id
+      FROM locked, recorded
+      WHERE games.id = locked.id
+      RETURNING COALESCE(locked.last_score_id::text, ${latestRecordId(game.id)}) AS previous,
+                recorded.id::text, recorded.player_id AS "playerId",
+                recorded.request_id AS "requestId", recorded.score,
+                recorded.metadata, recorded.created_at AS "createdAt"
+    `);
     if (saved !== undefined) {
-      const { id, ...score } = saved.record;
-      await this.rankings.update(game, saved.previous, { id, ...score });
+      const { id, previous, createdAt, ...fields } = saved;
+      const score = {
+        ...fields,
+        createdAt: new Date(createdAt),
+      };
+      await this.rankings.update(game, previous, { id, ...score });
       return { score, created: true };
     }
 

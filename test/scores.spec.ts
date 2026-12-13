@@ -5,12 +5,13 @@ import { Test } from "@nestjs/testing";
 import type { Redis } from "ioredis";
 import type { Pool } from "pg";
 import request from "supertest";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppModule } from "../src/app.module";
 import { loadConfig } from "../src/config/config";
 import { PG_POOL } from "../src/db/database.module";
 import { runMigrations } from "../src/db/migrate";
 import { REDIS } from "../src/redis/redis.module";
+import { RankingCache } from "../src/scores/ranking-cache";
 import { redisUrl } from "./support/services";
 import { createTestDatabase, type TestDatabase } from "./support/test-database";
 
@@ -121,6 +122,97 @@ describe("B 점수 제출과 기록", () => {
     sequence += 1;
     return { playerId, score, requestId: `req-${String(sequence)}`, ...extra };
   }
+
+  it("E13 게임 행 잠금 대기가 길면 503을 받고 같은 요청을 다시 보낼 수 있다", async () => {
+    const blocker = await pool.connect();
+    const body = entry("waiting", 100);
+    try {
+      await blocker.query("BEGIN");
+      await blocker.query(
+        "SELECT id FROM games WHERE id = $1 FOR NO KEY UPDATE",
+        [highId],
+      );
+      await submit(highKey, body)
+        .timeout(1800)
+        .expect("Retry-After", "1")
+        .expect(503);
+      expect(await count()).toBe(0);
+    } finally {
+      await blocker.query("ROLLBACK");
+      blocker.release();
+    }
+    await submit(highKey, body).expect(201);
+    await submit(highKey, body).expect(200);
+    expect(await count()).toBe(1);
+  });
+
+  it("E13 풀이 포화되면 게임 키 DB 조회부터 제출과 조회 모두 503으로 응답한다", async () => {
+    const clients = await Promise.all(
+      Array.from({ length: 10 }, () => pool.connect()),
+    );
+    try {
+      // 첫 요청이라 키가 Redis에 없고 가드에서 DB 연결을 기다린다.
+      await Promise.all([
+        submit(highKey, entry("waiting", 100))
+          .expect("Retry-After", "1")
+          .expect(503),
+        rankings(highKey).expect("Retry-After", "1").expect(503),
+      ]);
+    } finally {
+      for (const client of clients) client.release();
+    }
+  });
+
+  it("E16 기존 기록에서 이어 쓰고 경합 중 마지막 기록 ID를 한 건씩 전진시킨다", async () => {
+    if (app === undefined) throw new Error("테스트 서버가 없다");
+    const legacy = entry("legacy", 1000);
+    const {
+      rows: [old],
+    } = await pool.query<{ id: string }>(
+      `INSERT INTO scores (game_id, player_id, request_id, score)
+       VALUES ($1, $2, $3, $4) RETURNING id::text`,
+      [highId, legacy.playerId, legacy.requestId, legacy.score],
+    );
+    if (old === undefined) throw new Error("이전 점수 기록이 없다");
+    const initial = await rankings(highKey).expect(200);
+    expect(initial.body).toMatchObject({
+      rankings: [{ playerId: legacy.playerId }],
+    });
+    await submit(highKey, legacy).expect(200);
+
+    const submissions = Array.from({ length: 20 }, (_, index) =>
+      entry(`new-${String(index)}`, index),
+    );
+    const update = vi.spyOn(app.get(RankingCache), "update");
+    try {
+      await Promise.all(
+        submissions.map((body) => submit(highKey, body).expect(201)),
+      );
+      const updates = update.mock.calls
+        .map(([, previous, record]) => ({ previous, id: record.id }))
+        .sort((a, b) => (BigInt(a.id) < BigInt(b.id) ? -1 : 1));
+      expect(updates).toHaveLength(submissions.length);
+      expect(updates.map(({ previous }) => previous)).toEqual([
+        old.id,
+        ...updates.slice(0, -1).map(({ id }) => id),
+      ]);
+
+      const last = async () =>
+        (
+          await pool.query<{ id: string }>(
+            "SELECT last_score_id::text AS id FROM games WHERE id = $1",
+            [highId],
+          )
+        ).rows[0]?.id;
+      expect(await last()).toBe(updates.at(-1)?.id);
+      await submit(highKey, legacy).expect(200);
+      await submit(highKey, { ...legacy, score: 1 }).expect(409);
+      expect(await last()).toBe(updates.at(-1)?.id);
+      expect(update).toHaveBeenCalledTimes(submissions.length);
+    } finally {
+      update.mockRestore();
+    }
+  });
 
   it("B1 같은 요청 ID를 다시 보내면 처음 결과를 돌려주고 기록은 1개다", async () => {
     const body = entry("p1", 70, { metadata: { level: 3 } });

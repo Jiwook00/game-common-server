@@ -103,6 +103,7 @@ describe("게임 등록과 키 발급, 브라우저 연결", () => {
           score_order: game.scoreOrder,
           max_score: game.maxScore,
           allowed_origins: [],
+          last_score_id: null,
           key_hash: createHash("sha256").update(key).digest("hex"),
         },
       ]);

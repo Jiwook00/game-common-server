@@ -106,8 +106,9 @@ async function check(pool) {
     }
     // k6가 재시도까지 끝내 성공(201·200)을 받지 못한 요청을 남긴 줄
     const log = await readFile(`${out}/k6-console.log`, "utf8").catch(() => "");
+    // k6 파일 로그의 msg="…" 끝에 붙은 따옴표는 요청 ID가 아니다.
     const rejected = new Set(
-      [...log.matchAll(/GAVE_UP (\S+)/g)].flatMap(([, id]) =>
+      [...log.matchAll(/GAVE_UP ([^"\s]+)/g)].flatMap(([, id]) =>
         id === undefined ? [] : [id],
       ),
     );
