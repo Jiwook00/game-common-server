@@ -1,0 +1,47 @@
+# game-common-server
+
+여러 게임이 함께 쓰는 공통 게임 서버다. 새 게임이 생겨도 서버 코드를 고치지 않고 "등록 → 키 발급 → 몇 줄 연결"로 랭킹을 붙이는 것이 목표다.
+
+- 스택: NestJS(TypeScript) · PostgreSQL · Redis · Docker Compose
+- 원본 데이터는 PostgreSQL이고, Redis는 빨라야 하는 곳(랭킹, 키 확인 캐시)에만 쓴다
+- 계획과 진행: [에픽 #1](https://github.com/Jiwook00/game-common-server/issues/1)
+
+지금은 뼈대 단계다. 서버·PostgreSQL·Redis가 함께 뜨고, `GET /health`가 연결 상태를 알려 준다. 기능 API는 이슈 순서대로 더한다.
+
+## 실행
+
+Docker가 필요하다.
+
+```sh
+docker compose up --build
+curl localhost:3000/health
+# {"status":"ok","checks":{"database":"up","redis":"up"}}
+```
+
+PostgreSQL이나 Redis가 내려가 있으면 503이고, 어느 쪽이 문제인지 `checks`에 나온다.
+
+```json
+{ "status": "error", "checks": { "database": "up", "redis": "down" } }
+```
+
+## 개발
+
+Node 22가 필요하다(`.nvmrc`).
+
+```sh
+npm ci
+npm run db:up      # PostgreSQL·Redis만 띄운다
+npm run check      # 포맷 → 린트 → 타입 → 시크릿 → 테스트
+```
+
+테스트는 모의 객체 없이 실제 PostgreSQL·Redis에 붙는다. 접속 주소는 `DATABASE_URL`, `REDIS_URL`이고 기본값은 `compose.yaml`의 로컬 값이다(`.env.example`).
+
+## 문서
+
+| 문서                                          | 내용                                               |
+| --------------------------------------------- | -------------------------------------------------- |
+| [`docs/acceptance.md`](docs/acceptance.md)    | 합격 기준. 테스트 이름에 붙은 ID가 여기를 가리킨다 |
+| [`docs/decisions/`](docs/decisions/README.md) | 결정 기록(ORM, 테스트 방식 등)                     |
+| [`AGENTS.md`](AGENTS.md)                      | 작업 방식과 규칙(사람과 AI 에이전트 공통)          |
+
+작업 방식은 [workflow-kit](https://github.com/Jiwook00/workflow-kit)을 따른다. 합격 기준 먼저, 실패하는 테스트 먼저, 이슈 하나가 PR 하나다.
