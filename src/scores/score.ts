@@ -70,10 +70,22 @@ function parseMetadata(value: unknown): Record<string, unknown> {
       `metadata는 JSON으로 ${String(METADATA_MAX_BYTES)}바이트 이하여야 한다`,
     );
   }
+  if (hasNonFiniteNumber(value)) {
+    // JSON 숫자가 JS 범위를 넘으면 Infinity가 되고, 저장할 때 null로 바뀐다
+    throw new BadRequestException(
+      "metadata의 숫자가 표현할 수 있는 범위를 넘는다",
+    );
+  }
   if (hasUnstorableText(value)) {
     throw new BadRequestException("metadata에 저장할 수 없는 문자가 있다");
   }
   return value as Record<string, unknown>;
+}
+
+function hasNonFiniteNumber(value: unknown): boolean {
+  if (typeof value === "number") return !Number.isFinite(value);
+  if (typeof value !== "object" || value === null) return false;
+  return Object.values(value).some(hasNonFiniteNumber);
 }
 
 /** jsonb는 `\u0000`과 짝이 맞지 않는 서로게이트를 저장하지 못한다 */
