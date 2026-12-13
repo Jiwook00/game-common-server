@@ -1,0 +1,87 @@
+# PR마다 check와 compose를 돈다. main 브랜치 보호에서 두 job을 필수로 건다.
+# 단계 이름은 한국어로 둔다. 실패한 곳이 바로 보인다.
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  # H8: npm run check와 같은 검사를 같은 순서로 돈다. 테스트는 서비스 컨테이너의 실제 PostgreSQL·Redis에 붙는다
+  check:
+    name: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: gcs
+          POSTGRES_PASSWORD: gcs
+          POSTGRES_DB: gcs
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U gcs -d gcs"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgres://gcs:gcs@localhost:5432/gcs
+      REDIS_URL: redis://localhost:6379
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - name: 포맷
+        run: npm run format:check
+      - name: 린트
+        run: npm run lint
+      - name: 타입
+        run: npm run typecheck
+      - name: 시크릿
+        run: npm run check:secrets
+      - name: 테스트
+        run: npm test
+      - name: 빌드
+        run: npm run build
+
+  # H7: docker compose up 한 번으로 세 서비스가 뜨고 /health가 200이다
+  compose:
+    name: compose
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - name: 서버·PostgreSQL·Redis 띄우기
+        run: docker compose up --build --detach --wait
+      - name: /health 확인
+        run: |
+          curl --fail --silent --show-error http://localhost:3000/health | tee health.json
+          grep -q '"status":"ok"' health.json
+      - name: 실패하면 서버 로그 보기
+        if: failure()
+        run: docker compose logs
+      - name: 내리기
+        if: always()
+        run: docker compose down --volumes
