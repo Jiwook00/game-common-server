@@ -155,20 +155,28 @@ async function check(pool) {
     );
     const resentOnce = resent.filter(([id]) => seen.get(id) === 1).length;
 
-    // 열린 부하는 한계를 넘긴 단계의 실패를 일부러 본다. 그 판정은 단계별 표(summary.mjs)가 하고,
-    // 여기서는 정합성(E1)만 합격·불합격으로 가른다. 재시도를 켰다면 모두 기록돼야 한다
-    const lenient = scenario === "arrival" && Number(env["RETRIES"] ?? 0) === 0;
+    // 재시도가 없으면 한계를 넘겨 503을 받은 요청이 DB에 없는 것은 정상이다(다시 보내라는 응답이었다).
+    // 그 판정은 오류율 기준(E10·단계 표)이 하고, 여기서는 정합성(E1)만 합격·불합격으로 가른다.
+    // 재시도를 켰다면(E11) 보낸 요청이 모두 기록되고 끝내 200/201을 받지 못한 요청이 0이어야 한다
+    const retriesOn = Number(env["RETRIES"] ?? 0) > 0;
+    const tag = retriesOn ? "E10·E11 " : "참고: ";
     row(
-      `${lenient ? "참고: " : "E10·E11 "}보낸 고유 요청 수 = DB 기록 수(재시도 ${env["RETRIES"] ?? "0"}회)`,
+      `${tag}보낸 고유 요청 수 = DB 기록 수(재시도 ${env["RETRIES"] ?? "0"}회)`,
       expected.size,
       records.length,
-      lenient || expected.size === records.length,
+      !retriesOn || expected.size === records.length,
     );
     row(
-      `${lenient ? "참고: " : "E10·E11 "}누락(보냈는데 DB에 없음)`,
+      `${tag}누락(보냈는데 DB에 없음)`,
       0,
       missing.length,
-      lenient || missing.length === 0,
+      !retriesOn || missing.length === 0,
+    );
+    row(
+      `${tag}끝내 200/201을 받지 못한 요청(오류 응답이나 응답 없음)`,
+      0,
+      rejected.size,
+      !retriesOn || rejected.size === 0,
     );
     row("E1 성공 응답을 받았는데 DB에 없음(조용한 누락)", 0, silent);
     row("E1 보내지 않은 기록", 0, unexpected.length);
@@ -179,12 +187,6 @@ async function check(pool) {
       resentOnce,
     );
     row("E1 기록 내용(플레이어·점수)이 보낸 값과 다름", 0, mismatched);
-    row(
-      "참고: 재시도까지 끝내 오류만 받은 고유 요청",
-      "-",
-      rejected.size,
-      true,
-    );
     row(
       "참고: 끝내 오류만 받았지만 DB에 있는 요청",
       "-",
