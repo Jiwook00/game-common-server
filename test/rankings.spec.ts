@@ -20,7 +20,7 @@ import { RankingsService } from "../src/scores/rankings.service";
 import type { INestApplication } from "@nestjs/common";
 import type { Redis } from "ioredis";
 import type { Pool } from "pg";
-import { redisUrl, unreachable } from "./support/services";
+import { databaseUrl, redisUrl, unreachable } from "./support/services";
 import { createTestDatabase } from "./support/test-database";
 
 const adminToken = randomBytes(32).toString("hex");
@@ -60,13 +60,16 @@ describe("C Redis 랭킹", () => {
     }
   });
 
-  async function start(url: string): Promise<RunningApp> {
-    if (database === undefined) throw new Error("테스트 DB를 만들지 못했다");
+  async function start(
+    url: string,
+    databaseUrl = database?.url,
+  ): Promise<RunningApp> {
+    if (databaseUrl === undefined) throw new Error("테스트 DB를 만들지 못했다");
     const module = await Test.createTestingModule({
       imports: [
         AppModule.forRoot(
           loadConfig({
-            DATABASE_URL: database.url,
+            DATABASE_URL: databaseUrl,
             REDIS_URL: url,
             ADMIN_TOKEN: adminToken,
           }),
@@ -268,6 +271,22 @@ describe("C Redis 랭킹", () => {
       }
     },
   );
+
+  it("E15 키 캐시가 비어 있고 PostgreSQL이 연결을 거부하면 503과 Retry-After다", async () => {
+    const closed = await start(redisUrl, await unreachable(databaseUrl));
+    const key = `gcs_${randomBytes(32).toString("base64url")}`;
+    await closed.request
+      .get("/rankings")
+      .set("X-Game-Key", key)
+      .expect("Retry-After", "1")
+      .expect(503);
+    await closed.request
+      .post("/scores")
+      .set("X-Game-Key", key)
+      .send({ playerId: "a", score: 1, requestId: "refused" })
+      .expect("Retry-After", "1")
+      .expect(503);
+  });
 
   it("E15 연결된 Redis의 랭킹 명령이 실패하면 PostgreSQL로 조회한다", async () => {
     const { id, key } = await register("desc");
