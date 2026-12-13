@@ -1,9 +1,10 @@
 import { randomBytes } from "node:crypto";
 import type { Server } from "node:http";
+import { Logger } from "@nestjs/common";
 import { Test } from "@nestjs/testing";
 import { sql } from "drizzle-orm";
 import request from "supertest";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppModule } from "../src/app.module";
 import { loadConfig } from "../src/config/config";
 import { DATABASE, PG_POOL, type Database } from "../src/db/database.module";
@@ -239,6 +240,51 @@ describe("C Redis 랭킹", () => {
     expect(
       (await db.execute(rankedRecordEntries(other.id, ids))).rows,
     ).toHaveLength(0);
+  });
+
+  it.each([false, true])(
+    "E15 캐시 %s 상태에서 DB 조회가 실패하면 Redis 폴백 경고 없이 503이다",
+    async (cacheMiss) => {
+      const { id, key } = await register("desc");
+      await submit(key, "a", 10).expect(201);
+      if (cacheMiss) await api.redis.del(...keys(id));
+      await api.pool.query(
+        "ALTER TABLE scores RENAME COLUMN metadata TO unavailable",
+      );
+      const warn = vi.spyOn(Logger.prototype, "warn");
+      try {
+        await api.request
+          .get("/rankings")
+          .set("X-Game-Key", key)
+          .expect("Retry-After", "1")
+          .expect(503);
+        expect(warn).toHaveBeenCalledWith(
+          expect.stringContaining("PostgreSQL 랭킹 조회 실패"),
+        );
+        expect(warn).not.toHaveBeenCalledWith(expect.stringContaining("Redis"));
+      } finally {
+        warn.mockRestore();
+      }
+    },
+  );
+
+  it("E15 연결된 Redis의 랭킹 명령이 실패하면 PostgreSQL로 조회한다", async () => {
+    const { id, key } = await register("desc");
+    await submit(key, "a", 10).expect(201);
+    await api.redis.set(keys(id)[0], "wrong-type");
+    const warn = vi.spyOn(Logger.prototype, "warn");
+    try {
+      const response = await api.request
+        .get("/rankings")
+        .set("X-Game-Key", key)
+        .expect(200);
+      expect(response.body).toMatchObject({
+        rankings: [{ playerId: "a", score: 10 }],
+      });
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining("Redis"));
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it("C4 Redis 키를 지운 뒤 DB에서 채우면 같은 랭킹이 나온다", async () => {

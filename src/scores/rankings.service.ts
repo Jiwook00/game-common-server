@@ -1,6 +1,7 @@
 import { Inject, Injectable, Logger } from "@nestjs/common";
-import { sql } from "drizzle-orm";
+import { DrizzleQueryError, sql } from "drizzle-orm";
 import { DATABASE, type Database } from "../db/database.module";
+import { DatabaseUnavailableException } from "../db/database-unavailable.filter";
 import type { Game } from "../games/game";
 import type { RankingQuery } from "./ranking";
 import { RankingCache } from "./ranking-cache";
@@ -41,25 +42,57 @@ export class RankingsService {
   ) {}
 
   async get(game: Game, query: RankingQuery): Promise<Rankings> {
-    if (this.cache.ready) {
-      try {
-        const revision = await readRankingRevision(this.db, game.id);
-        const cached = await this.cache.read(game.id, revision, query);
-        const ranks =
-          cached ??
-          (await this.cache.read(game.id, await this.rebuild(game), query));
-        if (ranks !== null)
-          return await this.rankedEntries(game.id, query, ranks);
-      } catch {
-        this.logger.warn(
-          `Redis 랭킹을 읽을 수 없어 PostgreSQL로 조회한다 (${game.id})`,
-        );
+    try {
+      if (!this.cache.ready) return await this.getFromDatabase(game, query);
+      const revision = await readRankingRevision(this.db, game.id);
+      const cached = await this.readRedis(game.id, () =>
+        this.cache.read(game.id, revision, query),
+      );
+      if (cached === undefined) return await this.getFromDatabase(game, query);
+      if (cached !== null)
+        return await this.rankedEntries(game.id, query, cached);
+
+      const snapshot = await this.readSnapshot(game);
+      const rebuilt = await this.readRedis(game.id, async () => {
+        await this.cache.replace(game, snapshot.revision, snapshot.records);
+        const ranks = await this.cache.read(game.id, snapshot.revision, query);
+        // 재구성 도중 갱신·유실되어 이 버전의 캐시를 읽을 수 없을 수 있다.
+        if (ranks === null) return undefined;
+        return ranks;
+      });
+      return rebuilt === undefined
+        ? await this.getFromDatabase(game, query)
+        : await this.rankedEntries(game.id, query, rebuilt);
+    } catch (error) {
+      if (error instanceof DrizzleQueryError) {
+        this.logger.warn(`PostgreSQL 랭킹 조회 실패 (${game.id})`);
+        throw new DatabaseUnavailableException();
       }
+      throw error;
     }
-    return this.getFromDatabase(game, query);
+  }
+
+  private async readRedis<T>(
+    gameId: string,
+    read: () => Promise<T>,
+  ): Promise<T | undefined> {
+    try {
+      return await read();
+    } catch {
+      this.logger.warn(
+        `Redis 랭킹 명령 실패로 PostgreSQL에서 랭킹을 계산한다 (${gameId})`,
+      );
+      return undefined;
+    }
   }
 
   async rebuild(game: Game): Promise<string> {
+    const { revision, records } = await this.readSnapshot(game);
+    await this.cache.replace(game, revision, records);
+    return revision;
+  }
+
+  private async readSnapshot(game: Game) {
     const { rows } = await this.db.execute<{
       revision: string;
       id: string | null;
@@ -76,8 +109,7 @@ export class RankingsService {
     const records = rows.flatMap(({ id, playerId, score }) =>
       id === null ? [] : [{ id, playerId, score }],
     );
-    await this.cache.replace(game, first.revision, records);
-    return first.revision;
+    return { revision: first.revision, records };
   }
 
   private async rankedEntries(
