@@ -1,0 +1,369 @@
+import { randomBytes } from "node:crypto";
+import type { Server } from "node:http";
+import type { INestApplication } from "@nestjs/common";
+import { Test } from "@nestjs/testing";
+import type { Pool } from "pg";
+import request from "supertest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { AppModule } from "../src/app.module";
+import { loadConfig } from "../src/config/config";
+import { PG_POOL } from "../src/db/database.module";
+import { runMigrations } from "../src/db/migrate";
+import { redisUrl } from "./support/services";
+import { createTestDatabase, type TestDatabase } from "./support/test-database";
+
+const high = {
+  id: "pizza",
+  name: "피자 게임",
+  scoreOrder: "desc",
+  maxScore: 1000,
+};
+const low = { id: "race", name: "레이스", scoreOrder: "asc", maxScore: 600 };
+const adminToken = randomBytes(32).toString("hex");
+
+describe("B 점수 제출과 기록", () => {
+  let database: TestDatabase | undefined;
+  let app: INestApplication | undefined;
+  let server: ReturnType<typeof request>;
+  let pool: Pool;
+  let highKey: string;
+  let lowKey: string;
+
+  beforeEach(async () => {
+    database = await createTestDatabase();
+    await runMigrations(database.url);
+    const module = await Test.createTestingModule({
+      imports: [
+        AppModule.forRoot(
+          loadConfig({
+            DATABASE_URL: database.url,
+            REDIS_URL: redisUrl,
+            ADMIN_TOKEN: adminToken,
+          }),
+        ),
+      ],
+    }).compile();
+    app = module.createNestApplication();
+    await app.init();
+    server = request(app.getHttpServer() as Server);
+    pool = app.get<Pool>(PG_POOL);
+    highKey = await register(high);
+    lowKey = await register(low);
+  });
+
+  afterEach(async () => {
+    try {
+      await app?.close();
+    } finally {
+      app = undefined;
+      await database?.drop();
+      database = undefined;
+    }
+  });
+
+  async function register(input: typeof high): Promise<string> {
+    const response = await server
+      .post("/admin/games")
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send(input)
+      .expect(201);
+    return (response.body as { gameKey: string }).gameKey;
+  }
+
+  function submit(key: string, body: unknown): request.Test {
+    return server
+      .post("/scores")
+      .set("X-Game-Key", key)
+      .send(body as object);
+  }
+
+  function rankings(key: string, query = ""): request.Test {
+    return server.get(`/rankings${query}`).set("X-Game-Key", key);
+  }
+
+  async function count(): Promise<number> {
+    const { rows } = await pool.query<{ n: number }>(
+      "SELECT count(*)::int AS n FROM scores",
+    );
+    return rows[0]?.n ?? 0;
+  }
+
+  let sequence = 0;
+  function entry(playerId: string, score: number, extra = {}) {
+    sequence += 1;
+    return { playerId, score, requestId: `req-${String(sequence)}`, ...extra };
+  }
+
+  it("B1 같은 요청 ID를 다시 보내면 처음 결과를 돌려주고 기록은 1개다", async () => {
+    const body = entry("p1", 70, { metadata: { level: 3 } });
+    const first = await submit(highKey, body).expect(201);
+    expect(first.headers).toHaveProperty("cache-control", "no-store");
+    expect(first.body).toMatchObject({
+      playerId: "p1",
+      score: 70,
+      requestId: body.requestId,
+      metadata: { level: 3 },
+    });
+    expect(first.body).toHaveProperty("createdAt");
+
+    const again = await submit(highKey, body).expect(200);
+    expect(again.body).toEqual(first.body);
+    expect(await count()).toBe(1);
+  });
+
+  it("B1 같은 요청 ID가 동시에 와도 기록은 1개이고 응답은 모두 같다", async () => {
+    const body = entry("p1", 70);
+    const responses = await Promise.all(
+      Array.from({ length: 20 }, () => submit(highKey, body)),
+    );
+    const statuses = responses
+      .map((response) => response.status)
+      .sort((a, b) => b - a);
+    expect(statuses).toEqual([201, ...Array<number>(19).fill(200)]);
+    for (const response of responses) {
+      expect(response.body).toEqual(responses[0]?.body);
+    }
+    expect(await count()).toBe(1);
+  });
+
+  it("B2 음수, 정수가 아닌 값, 최대치를 넘는 점수를 거절한다", async () => {
+    for (const score of [-1, 1.5, 1001, "70", null, true, [70], {}]) {
+      await submit(highKey, entry("p1", score as number)).expect(400);
+    }
+    await submit(highKey, { playerId: "p1", requestId: "no-score" }).expect(
+      400,
+    );
+    await submit(highKey, '{"playerId":"p1","requestId":"big","score":1e999}')
+      .set("Content-Type", "application/json")
+      .expect(400);
+    expect(await count()).toBe(0);
+
+    await submit(highKey, entry("p1", 0)).expect(201);
+    await submit(highKey, entry("p1", 1000)).expect(201);
+    expect(await count()).toBe(2);
+  });
+
+  it("B2 최대치는 게임 설정을 따르고, 잘못된 ID와 본문을 거절한다", async () => {
+    await submit(lowKey, entry("p1", 601)).expect(400);
+    await submit(lowKey, entry("p1", 600)).expect(201);
+
+    for (const body of [
+      entry("", 1),
+      entry("a".repeat(65), 1),
+      entry("p 1", 1),
+      entry("p\u0000", 1),
+      { ...entry("p1", 1), playerId: 7 },
+      { ...entry("p1", 1), requestId: "" },
+      { ...entry("p1", 1), requestId: "r".repeat(129) },
+      { playerId: "p1", score: 1 },
+      [],
+      null,
+    ]) {
+      await submit(highKey, body).expect(400);
+    }
+    await submit(highKey, entry("a".repeat(64), 1)).expect(201);
+    expect(await count()).toBe(2);
+  });
+
+  it("B3 게임마다 기록과 랭킹이 섞이지 않는다", async () => {
+    const body = entry("p1", 500);
+    await submit(highKey, body).expect(201);
+    // 같은 요청 ID와 플레이어여도 다른 게임이므로 새 기록이다
+    await submit(lowKey, { ...body, score: 100 }).expect(201);
+    await submit(lowKey, entry("p2", 200)).expect(201);
+
+    const pizza = await rankings(highKey).expect(200);
+    expect(pizza.body).toMatchObject({
+      rankings: [{ rank: 1, playerId: "p1", score: 500 }],
+    });
+    const race = await rankings(lowKey).expect(200);
+    expect(race.body).toMatchObject({
+      rankings: [
+        { rank: 1, playerId: "p1", score: 100 },
+        { rank: 2, playerId: "p2", score: 200 },
+      ],
+    });
+    const { rows } = await pool.query<{ game_id: string }>(
+      "SELECT game_id FROM scores ORDER BY id",
+    );
+    expect(rows.map((row) => row.game_id)).toEqual(["pizza", "race", "race"]);
+  });
+
+  it("B4 플레이어별 최고점 하나만 올라가고 desc 게임은 높은 점수가 앞선다", async () => {
+    await submit(highKey, entry("a", 100)).expect(201);
+    await submit(highKey, entry("a", 300)).expect(201);
+    await submit(highKey, entry("a", 200)).expect(201);
+    await submit(highKey, entry("b", 250)).expect(201);
+
+    const response = await rankings(highKey).expect(200);
+    expect(response.body).toMatchObject({
+      rankings: [
+        { rank: 1, playerId: "a", score: 300 },
+        { rank: 2, playerId: "b", score: 250 },
+      ],
+    });
+  });
+
+  it("B4 asc 게임은 낮은 점수가 최고점이다", async () => {
+    await submit(lowKey, entry("a", 90)).expect(201);
+    await submit(lowKey, entry("a", 60)).expect(201);
+    await submit(lowKey, entry("a", 75)).expect(201);
+    await submit(lowKey, entry("b", 70)).expect(201);
+
+    const response = await rankings(lowKey).expect(200);
+    expect(response.body).toMatchObject({
+      rankings: [
+        { rank: 1, playerId: "a", score: 60 },
+        { rank: 2, playerId: "b", score: 70 },
+      ],
+    });
+  });
+
+  it("B4 동점이면 먼저 달성한 쪽이 앞서고 순위는 겹치지 않는다", async () => {
+    await submit(highKey, entry("late", 100)).expect(201);
+    await submit(highKey, entry("early", 200)).expect(201);
+    await submit(highKey, entry("late", 200)).expect(201);
+    await submit(highKey, entry("early", 200)).expect(201);
+
+    const response = await rankings(highKey).expect(200);
+    expect(response.body).toMatchObject({
+      rankings: [
+        { rank: 1, playerId: "early", score: 200 },
+        { rank: 2, playerId: "late", score: 200 },
+      ],
+    });
+  });
+
+  it("B5 limit만큼만 주고 Top N 밖의 플레이어도 내 순위를 준다", async () => {
+    for (const [index, player] of ["a", "b", "c", "d"].entries()) {
+      await submit(highKey, entry(player, 400 - index * 100)).expect(201);
+    }
+
+    const top = await rankings(highKey, "?limit=2&playerId=d").expect(200);
+    expect(top.body).toMatchObject({
+      rankings: [
+        { rank: 1, playerId: "a", score: 400 },
+        { rank: 2, playerId: "b", score: 300 },
+      ],
+      me: { rank: 4, playerId: "d", score: 100 },
+    });
+    expect((top.body as { rankings: unknown[] }).rankings).toHaveLength(2);
+
+    const inside = await rankings(highKey, "?limit=2&playerId=a").expect(200);
+    expect(inside.body).toMatchObject({ me: { rank: 1, playerId: "a" } });
+
+    const unknown = await rankings(highKey, "?playerId=nobody").expect(200);
+    expect(unknown.body).toHaveProperty("me", null);
+    const without = await rankings(highKey).expect(200);
+    expect(without.body).not.toHaveProperty("me");
+    expect((without.body as { rankings: unknown[] }).rankings).toHaveLength(4);
+  });
+
+  it("B5 limit과 playerId 형식을 검증한다", async () => {
+    for (const query of [
+      "?limit=0",
+      "?limit=101",
+      "?limit=1.5",
+      "?limit=abc",
+      "?limit=",
+      "?playerId=",
+      "?playerId=a%20b",
+    ]) {
+      await rankings(highKey, query).expect(400);
+    }
+    await rankings(highKey, "?limit=100").expect(200);
+    await rankings(highKey, "?limit=1").expect(200);
+  });
+
+  it("B6 메타데이터를 저장하고 제출과 랭킹에서 그대로 돌려준다", async () => {
+    const metadata = {
+      character: "바리스타",
+      stage: 3,
+      flags: [true, null],
+      nested: { time: 12.5 },
+    };
+    await submit(highKey, entry("a", 100, { metadata })).expect(201);
+    await submit(highKey, entry("b", 50)).expect(201);
+
+    const response = await rankings(highKey).expect(200);
+    expect(response.body).toMatchObject({
+      rankings: [
+        { playerId: "a", metadata },
+        { playerId: "b", metadata: null },
+      ],
+    });
+    const { rows } = await pool.query<{ metadata: unknown }>(
+      "SELECT metadata FROM scores WHERE player_id = 'a'",
+    );
+    expect(rows[0]?.metadata).toEqual(metadata);
+  });
+
+  it("B6 객체가 아니거나 1024바이트를 넘거나 \\u0000을 담은 메타데이터를 거절한다", async () => {
+    for (const metadata of [
+      [1],
+      "text",
+      7,
+      true,
+      null,
+      { text: "x".repeat(1100) },
+      { text: "가".repeat(400) },
+      { text: "a\u0000b" },
+      { "a\u0000b": 1 },
+      { text: "\ud800" },
+    ]) {
+      await submit(highKey, entry("a", 1, { metadata })).expect(400);
+    }
+    // 깊이 중첩된 본문도 서버 오류가 아니라 400이다
+    await submit(
+      highKey,
+      `{"playerId":"a","requestId":"deep","score":1,"metadata":{"a":${"[".repeat(20000)}${"]".repeat(20000)}}}`,
+    )
+      .set("Content-Type", "application/json")
+      .expect(400);
+    expect(await count()).toBe(0);
+
+    const exact = {
+      text: "x".repeat(1024 - JSON.stringify({ text: "" }).length),
+    };
+    expect(Buffer.byteLength(JSON.stringify(exact))).toBe(1024);
+    await submit(highKey, entry("a", 1, { metadata: exact })).expect(201);
+    await submit(highKey, entry("a", 1, { metadata: {} })).expect(201);
+  });
+
+  it("B7 같은 요청 ID를 다른 내용으로 쓰면 409이고 처음 기록은 그대로다", async () => {
+    const body = entry("a", 100, { metadata: { level: 1 } });
+    await submit(highKey, body).expect(201);
+
+    await submit(highKey, { ...body, score: 101 }).expect(409);
+    await submit(highKey, { ...body, playerId: "b" }).expect(409);
+    await submit(highKey, { ...body, metadata: { level: 2 } }).expect(409);
+    await submit(highKey, { ...body, metadata: undefined }).expect(409);
+
+    await submit(highKey, body).expect(200);
+    expect(await count()).toBe(1);
+    const response = await rankings(highKey).expect(200);
+    expect(response.body).toMatchObject({
+      rankings: [{ playerId: "a", score: 100, metadata: { level: 1 } }],
+    });
+  });
+
+  it("B8 게임 키가 없거나 잘못되면 점수 제출과 랭킹 조회는 401이다", async () => {
+    const body = entry("a", 1);
+    await server.post("/scores").send(body).expect(401);
+    await submit("invalid", body).expect(401);
+    await submit(`gcs_${randomBytes(32).toString("base64url")}`, body).expect(
+      401,
+    );
+    await server.get("/rankings").expect(401);
+    await rankings("invalid").expect(401);
+    expect(await count()).toBe(0);
+
+    // 폐기한 키도 바로 거절한다
+    await server
+      .delete("/admin/games/pizza/key")
+      .set("Authorization", `Bearer ${adminToken}`)
+      .expect(204);
+    await submit(highKey, body).expect(401);
+    await rankings(highKey).expect(401);
+  });
+});
