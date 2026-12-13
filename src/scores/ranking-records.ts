@@ -3,8 +3,13 @@ import type { Database } from "../db/database.module";
 import type { Game } from "../games/game";
 
 export function latestRecordId(gameId: string) {
+  // 복합 인덱스의 게임 경계부터 한 행을 읽고, 다른 게임이면 0으로 처리한다.
   return sql`COALESCE((
-    SELECT id FROM scores WHERE game_id = ${gameId} ORDER BY id DESC LIMIT 1
+    SELECT CASE WHEN game_id = ${gameId} THEN id END
+    FROM (
+      SELECT game_id, id FROM scores WHERE game_id <= ${gameId}
+      ORDER BY game_id DESC, id DESC LIMIT 1
+    ) latest
   ), 0)::text`;
 }
 
@@ -27,5 +32,22 @@ export function bestRecords(game: Game) {
     SELECT DISTINCT ON (player_id) id, player_id, score, metadata
     FROM scores WHERE game_id = ${game.id}
     ORDER BY player_id, score ${direction}, id
+  `;
+}
+
+export function rankedRecordEntries(gameId: string, ids: string[]) {
+  // 먼저 기본 키로 한 건씩 읽고, 게임 필터가 안쪽으로 내려가지 않게 한다.
+  return sql`
+    SELECT lpad(record.id::text, 19, '0') AS member,
+           record.player_id, record.score, record.metadata
+    FROM unnest(ARRAY[${sql.join(
+      ids.map((id) => sql`${id}::bigint`),
+      sql`, `,
+    )}]) wanted(id)
+    CROSS JOIN LATERAL (
+      SELECT id, game_id, player_id, score, metadata
+      FROM scores WHERE id = wanted.id OFFSET 0
+    ) record
+    WHERE record.game_id = ${gameId}
   `;
 }

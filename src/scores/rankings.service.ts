@@ -8,6 +8,7 @@ import {
   bestRecords,
   latestRecordId,
   readRankingRevision,
+  rankedRecordEntries,
 } from "./ranking-records";
 
 export interface RankingEntry {
@@ -102,14 +103,7 @@ export class RankingsService {
     if (ids.length === 0) return new Map<string, Omit<RankingEntry, "rank">>();
     const { rows } = await this.db.execute<
       Omit<Row, "rank"> & { member: string }
-    >(sql`
-      SELECT lpad(id::text, 19, '0') AS member, player_id, score, metadata
-      FROM scores WHERE game_id = ${gameId}
-        AND id IN (${sql.join(
-          ids.map((id) => sql`${id}::bigint`),
-          sql`, `,
-        )})
-    `);
+    >(rankedRecordEntries(gameId, ids));
     return new Map(
       rows.map(({ member, player_id, score, metadata }) => [
         member,

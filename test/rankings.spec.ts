@@ -1,14 +1,19 @@
 import { randomBytes } from "node:crypto";
 import type { Server } from "node:http";
 import { Test } from "@nestjs/testing";
+import { sql } from "drizzle-orm";
 import request from "supertest";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { AppModule } from "../src/app.module";
 import { loadConfig } from "../src/config/config";
-import { PG_POOL } from "../src/db/database.module";
+import { DATABASE, PG_POOL, type Database } from "../src/db/database.module";
 import { runMigrations } from "../src/db/migrate";
 import { GamesService } from "../src/games/games.service";
 import { REDIS } from "../src/redis/redis.module";
+import {
+  latestRecordId,
+  rankedRecordEntries,
+} from "../src/scores/ranking-records";
 import { RankingsService } from "../src/scores/rankings.service";
 import type { INestApplication } from "@nestjs/common";
 import type { Redis } from "ioredis";
@@ -193,6 +198,48 @@ describe("C Redis 랭킹", () => {
       ]);
     },
   );
+
+  it("E14 새 게임의 랭킹은 통계가 오래되어도 복합 인덱스와 기록 기본 키로 읽는다", async () => {
+    const other = await register("desc");
+    const game = await register("desc");
+    const db = api.app.get<Database>(DATABASE);
+    const seed = (id: string) =>
+      api.pool.query<{ id: string }>(
+        `
+      INSERT INTO scores (game_id, player_id, request_id, score)
+      SELECT $1, 'p' || i, 'r' || i, i FROM generate_series(1, 5000) AS i
+      RETURNING id::text
+    `,
+        [id],
+      );
+    await seed(other.id);
+    await api.pool.query("ANALYZE scores");
+    const { rows: records } = await seed(game.id);
+    const ids = records.slice(0, 10).map(({ id }) => id);
+
+    const explain = async (query: ReturnType<typeof sql>) => {
+      const { rows } = await db.execute<{ "QUERY PLAN": string }>(
+        sql`EXPLAIN (ANALYZE, COSTS OFF) ${query}`,
+      );
+      return rows.map((row) => row["QUERY PLAN"]).join("\n");
+    };
+    const revision = sql`SELECT ${latestRecordId(game.id)} AS revision`;
+    const plan = await explain(revision);
+    expect(plan).toMatch(/Index Only Scan Backward using scores_game_id_idx/);
+    expect(plan).toContain("Index Cond: (game_id <=");
+    expect(
+      (await db.execute<{ revision: string }>(revision)).rows[0]?.revision,
+    ).toBe(records.at(-1)?.id);
+
+    const entries = rankedRecordEntries(game.id, ids);
+    const entriesPlan = await explain(entries);
+    expect(entriesPlan).toContain("using scores_pkey");
+    expect(entriesPlan).not.toContain("using scores_game");
+    expect((await db.execute(entries)).rows).toHaveLength(ids.length);
+    expect(
+      (await db.execute(rankedRecordEntries(other.id, ids))).rows,
+    ).toHaveLength(0);
+  });
 
   it("C4 Redis 키를 지운 뒤 DB에서 채우면 같은 랭킹이 나온다", async () => {
     const { key, id } = await register("asc");
