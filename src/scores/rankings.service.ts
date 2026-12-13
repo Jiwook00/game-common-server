@@ -7,7 +7,7 @@ import type { RankingQuery } from "./ranking";
 import { RankingCache } from "./ranking-cache";
 import {
   bestRecords,
-  latestRecordId,
+  rankingRevision,
   readRankingRevision,
   rankedRecordEntries,
 } from "./ranking-records";
@@ -100,7 +100,7 @@ export class RankingsService {
       score: number;
     }>(sql`
       SELECT revision, id::text, player_id AS "playerId", score
-      FROM (SELECT ${latestRecordId(game.id)} AS revision) version
+      FROM (SELECT ${rankingRevision(game.id)} AS revision) version
       LEFT JOIN (${bestRecords(game)}) best ON true
     `);
     const first = rows[0];

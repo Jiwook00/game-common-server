@@ -1,0 +1,1 @@
+ALTER TABLE "games" ADD COLUMN "last_score_id" bigint;

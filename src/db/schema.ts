@@ -23,6 +23,7 @@ export const games = pgTable(
       .notNull()
       .default(sql`'{}'::text[]`),
     keyHash: text("key_hash").unique(),
+    lastScoreId: bigint("last_score_id", { mode: "bigint" }),
   },
   (table) => [
     check("games_score_order", sql`${table.scoreOrder} in ('asc', 'desc')`),

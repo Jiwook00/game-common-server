@@ -36,6 +36,13 @@
       "when": 1797147374590,
       "tag": "0004_game_allowed_origins",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1797163325885,
+      "tag": "0005_game_last_score_id",
+      "breakpoints": true
     }
   ]
 }

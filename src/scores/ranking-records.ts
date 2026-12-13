@@ -13,6 +13,14 @@ export function latestRecordId(gameId: string) {
   ), 0)::text`;
 }
 
+export function rankingRevision(gameId: string) {
+  // 이전 버전에서 쓴 게임은 첫 새 기록을 넣기 전까지 원본에서 읽는다.
+  return sql`COALESCE(
+    (SELECT last_score_id::text FROM games WHERE id = ${gameId}),
+    ${latestRecordId(gameId)}
+  )`;
+}
+
 export async function readRankingRevision(
   db: Pick<Database, "execute">,
   gameId: string,
@@ -20,7 +28,7 @@ export async function readRankingRevision(
   const {
     rows: [row],
   } = await db.execute<{ revision: string }>(
-    sql`SELECT ${latestRecordId(gameId)} AS revision`,
+    sql`SELECT ${rankingRevision(gameId)} AS revision`,
   );
   if (row === undefined) throw new Error("마지막 점수 기록을 확인하지 못했다");
   return row.revision;
