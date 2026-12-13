@@ -1,0 +1,56 @@
+# docker compose up --build 한 번으로 서버·PostgreSQL·Redis를 띄운다.
+# 테스트와 로컬 개발에는 DB만 띄운다: npm run db:up
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: gcs
+      POSTGRES_PASSWORD: gcs
+      POSTGRES_DB: gcs
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U gcs -d gcs"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  server:
+    build: .
+    environment:
+      PORT: 3000
+      DATABASE_URL: postgres://gcs:gcs@postgres:5432/gcs
+      REDIS_URL: redis://redis:6379
+    ports:
+      - "${SERVER_PORT:-3000}:3000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://localhost:3000/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))",
+        ]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  postgres-data:
