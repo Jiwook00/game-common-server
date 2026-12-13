@@ -4,7 +4,10 @@ export interface AppConfig {
   port: number;
   databaseUrl: string;
   redisUrl: string;
+  adminToken?: string;
 }
+
+export const ADMIN_TOKEN_PATTERN = /^[A-Za-z0-9_-]{32,128}$/;
 
 export class ConfigError extends Error {
   constructor(problems: string[]) {
@@ -52,6 +55,15 @@ export function loadConfig(env: Env): AppConfig {
     problems.push(`PORT는 0~65535 사이의 정수여야 한다(받은 값: ${rawPort})`);
   }
 
+  const adminToken = env["ADMIN_TOKEN"] || undefined;
+  if (adminToken !== undefined && !ADMIN_TOKEN_PATTERN.test(adminToken)) {
+    problems.push(
+      "ADMIN_TOKEN은 영문자, 숫자, _ 또는 -로 이루어진 32~128자여야 한다",
+    );
+  }
+
   if (problems.length > 0) throw new ConfigError(problems);
-  return { port, databaseUrl, redisUrl };
+  const config: AppConfig = { port, databaseUrl, redisUrl };
+  if (adminToken !== undefined) config.adminToken = adminToken;
+  return config;
 }

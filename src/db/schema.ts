@@ -1,3 +1,17 @@
-// 테이블은 기능 이슈(게임 등록 #3, 점수 기록 #4)에서 여기에 더한다.
-// 고친 뒤 npm run db:generate로 마이그레이션 SQL을 만든다.
-export {};
+import { sql } from "drizzle-orm";
+import { check, integer, pgTable, text } from "drizzle-orm/pg-core";
+
+export const games = pgTable(
+  "games",
+  {
+    id: text().primaryKey(),
+    name: text().notNull(),
+    scoreOrder: text("score_order", { enum: ["asc", "desc"] }).notNull(),
+    maxScore: integer("max_score").notNull(),
+    keyHash: text("key_hash").unique(),
+  },
+  (table) => [
+    check("games_score_order", sql`${table.scoreOrder} in ('asc', 'desc')`),
+    check("games_max_score", sql`${table.maxScore} >= 0`),
+  ],
+);

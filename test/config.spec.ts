@@ -36,4 +36,14 @@ describe("H6 설정 검증", () => {
       loadConfig({ ...valid, DATABASE_URL: "mysql://localhost/db" }),
     ).toThrow(/DATABASE_URL/);
   });
+
+  it("A5 ADMIN_TOKEN 형식이 잘못되면 토큰 원문 없이 오류를 알린다", () => {
+    const invalid = "too short";
+    expect(() => loadConfig({ ...valid, ADMIN_TOKEN: invalid })).toThrow(
+      /ADMIN_TOKEN/,
+    );
+    expect(() => loadConfig({ ...valid, ADMIN_TOKEN: invalid })).not.toThrow(
+      /too short/,
+    );
+  });
 });
