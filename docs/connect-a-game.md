@@ -74,7 +74,7 @@ export default {
 게임 코드에서 서버와 주고받는 부분은 이 몇 줄이 전부다.
 
 ```js
-import { createGameClient } from "./gcs-client.js";
+import { createGameClient, GameServerError } from "./gcs-client.js";
 
 const client = createGameClient({ baseUrl, gameKey });
 
@@ -85,11 +85,19 @@ const entry = {
   requestId: crypto.randomUUID(),
   metadata: { rounds: [300, 310, 326] },
 };
-try {
-  await client.submitScore(entry);
-} catch (error) {
-  // 응답을 못 받았으면 같은 entry를 그대로 다시 보낸다(기록은 하나다)
-  await client.submitScore(entry);
+for (let attempt = 1; ; attempt += 1) {
+  try {
+    await client.submitScore(entry);
+    break;
+  } catch (error) {
+    // 응답을 못 받았거나(네트워크 오류) 서버가 잠시 붐빌 때(503)만 같은 entry를 다시 보낸다.
+    // 400·401·403·409는 다시 보내도 같다
+    const retryable =
+      !(error instanceof GameServerError) || error.status === 503;
+    if (!retryable || attempt === 3) throw error;
+    // 서버는 503에 Retry-After: 1(초)을 보낸다. 시도마다 조금씩 더 기다린다
+    await new Promise((resolve) => setTimeout(resolve, 1000 * attempt));
+  }
 }
 
 // 랭킹 화면을 그릴 때(playerId를 주면 Top 10 밖이어도 내 순위가 온다)
