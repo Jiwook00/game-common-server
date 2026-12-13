@@ -35,7 +35,7 @@ describe("H 헬스 체크 GET /health", () => {
     redisUrl: string;
   }): Promise<INestApplication> {
     const module = await Test.createTestingModule({
-      imports: [AppModule.forRoot({ port: 0, ...urls })],
+      imports: [AppModule.forRoot({ port: 0, dbPoolMax: 10, ...urls })],
     }).compile();
     app = module.createNestApplication();
     await app.init();

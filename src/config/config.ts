@@ -3,6 +3,7 @@
 export interface AppConfig {
   port: number;
   databaseUrl: string;
+  dbPoolMax: number;
   redisUrl: string;
   adminToken?: string;
 }
@@ -55,6 +56,11 @@ export function loadConfig(env: Env): AppConfig {
     problems.push(`PORT는 0~65535 사이의 정수여야 한다(받은 값: ${rawPort})`);
   }
 
+  const dbPoolMax = Number(env["DB_POOL_MAX"] ?? "10");
+  if (!Number.isSafeInteger(dbPoolMax) || dbPoolMax < 1) {
+    problems.push("DB_POOL_MAX는 양의 정수여야 한다");
+  }
+
   const adminToken = env["ADMIN_TOKEN"] || undefined;
   if (adminToken !== undefined && !ADMIN_TOKEN_PATTERN.test(adminToken)) {
     problems.push(
@@ -63,7 +69,7 @@ export function loadConfig(env: Env): AppConfig {
   }
 
   if (problems.length > 0) throw new ConfigError(problems);
-  const config: AppConfig = { port, databaseUrl, redisUrl };
+  const config: AppConfig = { port, databaseUrl, dbPoolMax, redisUrl };
   if (adminToken !== undefined) config.adminToken = adminToken;
   return config;
 }

@@ -122,6 +122,46 @@ describe("B 점수 제출과 기록", () => {
     return { playerId, score, requestId: `req-${String(sequence)}`, ...extra };
   }
 
+  it("E13 게임 행 잠금 대기가 길면 503을 받고 같은 요청을 다시 보낼 수 있다", async () => {
+    const blocker = await pool.connect();
+    const body = entry("waiting", 100);
+    try {
+      await blocker.query("BEGIN");
+      await blocker.query(
+        "SELECT id FROM games WHERE id = $1 FOR NO KEY UPDATE",
+        [highId],
+      );
+      await submit(highKey, body)
+        .timeout(1800)
+        .expect("Retry-After", "1")
+        .expect(503);
+      expect(await count()).toBe(0);
+    } finally {
+      await blocker.query("ROLLBACK");
+      blocker.release();
+    }
+    await submit(highKey, body).expect(201);
+    await submit(highKey, body).expect(200);
+    expect(await count()).toBe(1);
+  });
+
+  it("E13 풀이 포화되면 게임 키 DB 조회부터 제출과 조회 모두 503으로 응답한다", async () => {
+    const clients = await Promise.all(
+      Array.from({ length: 10 }, () => pool.connect()),
+    );
+    try {
+      // 첫 요청이라 키가 Redis에 없고 가드에서 DB 연결을 기다린다.
+      await Promise.all([
+        submit(highKey, entry("waiting", 100))
+          .expect("Retry-After", "1")
+          .expect(503),
+        rankings(highKey).expect("Retry-After", "1").expect(503),
+      ]);
+    } finally {
+      for (const client of clients) client.release();
+    }
+  });
+
   it("B1 같은 요청 ID를 다시 보내면 처음 결과를 돌려주고 기록은 1개다", async () => {
     const body = entry("p1", 70, { metadata: { level: 3 } });
     const first = await submit(highKey, body).expect(201);
