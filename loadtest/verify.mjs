@@ -2,7 +2,7 @@
 //   node loadtest/verify.mjs snapshot  부하 전에 Redis 명령 통계를 남긴다
 //   node loadtest/verify.mjs check     부하 뒤에 검증하고 결과 표를 출력한다
 // 필요한 환경 변수: DATABASE_URL, REDIS_URL, BASE_URL, GAME_ID, GAME_KEY, RUN_ID, OUT
-// 시나리오 값(VUS, ITERATIONS, RESEND_EVERY, MAX_SCORE, MODE)은 run.sh가 k6와 같은 값을 넘긴다.
+// 시나리오 값(SCENARIO, VUS, ITERATIONS, RATES, PLAYERS, RESEND_EVERY, MAX_SCORE, MODE)은 run.sh가 k6와 같은 값을 넘긴다.
 import { readFile, writeFile } from "node:fs/promises";
 import { argv, env, exit } from "node:process";
 import { Redis } from "ioredis";
@@ -13,9 +13,12 @@ const gameId = need("GAME_ID");
 const out = need("OUT");
 const vus = Number(env["VUS"] ?? 1000);
 const iterations = Number(env["ITERATIONS"] ?? 10);
+const scenario = env["SCENARIO"] ?? "stress";
 const resendEvery = Number(env["RESEND_EVERY"] ?? 5);
+const players = Number(env["PLAYERS"] ?? 1000);
 const maxScore = Number(env["MAX_SCORE"] ?? 1_000_000);
-const mode = env["MODE"] ?? "mixed";
+// MODE(제출만·조회만)는 한계 시험에만 있다. 열린 부하는 항상 제출하므로 제출 정합성을 늘 검증한다
+const mode = scenario === "arrival" ? "mixed" : (env["MODE"] ?? "mixed");
 const orderKey = `gcs:rankings:{${gameId}}:order`;
 const playersKey = `gcs:rankings:{${gameId}}:players`;
 
@@ -42,6 +45,48 @@ try {
  * @param {number} vu @param {number} iteration */
 function scoreFor(vu, iteration) {
   return (vu * 7919 + iteration * 104729) % (maxScore + 1);
+}
+
+/** arrival.js의 scoreFor와 같은 식이다
+ * @param {number} n */
+function arrivalScoreFor(n) {
+  return (n * 7919 + 17) % (maxScore + 1);
+}
+
+/**
+ * 보낸 요청 목록. 닫힌 부하는 (VU, 반복)으로 다 정해진다. 열린 부하는 도착이
+ * 0번부터 빠짐없이 이어지므로 k6 요약의 고유 제출 수만큼을 센다.
+ * @returns {Promise<Map<string, { playerId: string, score: number, resend: boolean }>>}
+ */
+async function expectedRequests() {
+  /** @type {Map<string, { playerId: string, score: number, resend: boolean }>} */
+  const expected = new Map();
+  const runId = need("RUN_ID");
+  if (scenario === "stress") {
+    for (let vu = 1; vu <= vus; vu += 1) {
+      for (let i = 0; i < iterations; i += 1) {
+        expected.set(`${runId}-v${String(vu)}-i${String(i)}`, {
+          playerId: `p${String(vu)}`,
+          score: scoreFor(vu, i),
+          resend: resendEvery > 0 && i % resendEvery === 0,
+        });
+      }
+    }
+    return expected;
+  }
+  /** @type {unknown} */
+  const raw = JSON.parse(await readFile(`${out}/summary.json`, "utf8"));
+  const summary =
+    /** @type {{ metrics: Record<string, Record<string, number>> }} */ (raw);
+  const sent = summary.metrics["unique_submits"]?.["count"] ?? 0;
+  for (let n = 0; n < sent; n += 1) {
+    expected.set(`${runId}-n${String(n)}`, {
+      playerId: `p${String((n % players) + 1)}`,
+      score: arrivalScoreFor(n),
+      resend: resendEvery > 0 && n % resendEvery === 0,
+    });
+  }
+  return expected;
 }
 
 /** Redis 명령별 누적 호출 수. 스크립트 안에서 부른 명령도 센다 */
@@ -72,17 +117,7 @@ async function check(pool) {
 
   // E1 누락·중복·재전송
   if (mode !== "read") {
-    /** @type {Map<string, { playerId: string, score: number, resend: boolean }>} */
-    const expected = new Map();
-    for (let vu = 1; vu <= vus; vu += 1) {
-      for (let i = 0; i < iterations; i += 1) {
-        expected.set(`${need("RUN_ID")}-v${String(vu)}-i${String(i)}`, {
-          playerId: `p${String(vu)}`,
-          score: scoreFor(vu, i),
-          resend: i % resendEvery === 0,
-        });
-      }
-    }
+    const expected = await expectedRequests();
     const records =
       /** @type {{ request_id: string, player_id: string, score: number }[]} */ (
         await query(
@@ -121,12 +156,29 @@ async function check(pool) {
     );
     const resentOnce = resent.filter(([id]) => seen.get(id) === 1).length;
 
+    // 재시도가 없으면 한계를 넘겨 503을 받은 요청이 DB에 없는 것은 정상이다(다시 보내라는 응답이었다).
+    // 그 판정은 오류율 기준(E10·단계 표)이 하고, 여기서는 정합성(E1)만 합격·불합격으로 가른다.
+    // 재시도를 켰다면(E11) 보낸 요청이 모두 기록되고 끝내 200/201을 받지 못한 요청이 0이어야 한다
+    const retriesOn = Number(env["RETRIES"] ?? 0) > 0;
+    const tag = retriesOn ? "E10·E11 " : "참고: ";
     row(
-      `E10·E11 보낸 고유 요청 수 = DB 기록 수(재시도 ${env["RETRIES"] ?? "0"}회)`,
+      `${tag}보낸 고유 요청 수 = DB 기록 수(재시도 ${env["RETRIES"] ?? "0"}회)`,
       expected.size,
       records.length,
+      !retriesOn || expected.size === records.length,
     );
-    row("E10·E11 누락(보냈는데 DB에 없음)", 0, missing.length);
+    row(
+      `${tag}누락(보냈는데 DB에 없음)`,
+      0,
+      missing.length,
+      !retriesOn || missing.length === 0,
+    );
+    row(
+      `${tag}끝내 200/201을 받지 못한 요청(오류 응답이나 응답 없음)`,
+      0,
+      rejected.size,
+      !retriesOn || rejected.size === 0,
+    );
     row("E1 성공 응답을 받았는데 DB에 없음(조용한 누락)", 0, silent);
     row("E1 보내지 않은 기록", 0, unexpected.length);
     row("E1 request_id 중복", 0, duplicated);
@@ -136,12 +188,6 @@ async function check(pool) {
       resentOnce,
     );
     row("E1 기록 내용(플레이어·점수)이 보낸 값과 다름", 0, mismatched);
-    row(
-      "참고: 재시도까지 끝내 오류만 받은 고유 요청",
-      "-",
-      rejected.size,
-      true,
-    );
     row(
       "참고: 끝내 오류만 받았지만 DB에 있는 요청",
       "-",
