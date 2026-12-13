@@ -263,6 +263,42 @@ describe("게임 키 Redis 캐시", () => {
     await getGame(key).expect(200, { ...game, allowedOrigins: [after] });
   });
 
+  /** Redis 연결과 읽기는 그대로 두고 SET만 거부한다(실제 Redis ACL). 끝나면 되돌린다 */
+  async function withoutRedisWrites(run: () => Promise<void>): Promise<void> {
+    await redis.call("ACL", "SETUSER", "default", "-set", "-eval");
+    try {
+      await run();
+    } finally {
+      await redis.call("ACL", "SETUSER", "default", "+set", "+eval");
+    }
+  }
+
+  it("E20 연결과 읽기는 되고 무효화 쓰기만 실패해도 폐기한 키는 바로 401, 옛 출처는 403이다", async () => {
+    const { register, getGame, admin, server, serverRedis } = await start();
+    const key = await register();
+    const after = "https://new-pizza.example";
+    const rankings = (from: string) =>
+      server.get("/rankings").set("X-Game-Key", key).set("Origin", from);
+    await getGame(key).expect(200, game);
+    await getGame(key).expect(200, game);
+
+    await withoutRedisWrites(async () => {
+      await admin(server.patch(`/admin/games/${game.id}/allowed-origins`))
+        .send({ allowedOrigins: [after] })
+        .expect(200);
+      expect(serverRedis.status).toBe("ready");
+      // Redis에는 옛 설정이 현재 세대로 그대로 남아 있다
+      const [epoch, entry] = await redis.mget(epochKey, cacheKey(key));
+      expect(JSON.parse(entry ?? "null")).toEqual({ epoch, game });
+      await rankings(origin).expect(403);
+      await rankings(after).expect(200);
+
+      await admin(server.delete(`/admin/games/${game.id}/key`)).expect(204);
+      await getGame(key).expect(401);
+    });
+    await getGame(key).expect(401);
+  });
+
   it("E20 Redis가 끊겼다가 무효화 전 상태로 돌아와도 폐기한 키는 401이다", async () => {
     const { register, getGame, admin, server, cut, reconnect } =
       await startBehindProxy();
