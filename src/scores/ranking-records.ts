@@ -1,4 +1,4 @@
-import { sql } from "drizzle-orm";
+import { sql, type SQL } from "drizzle-orm";
 import type { Database } from "../db/database.module";
 import type { Game } from "../games/game";
 
@@ -32,6 +32,20 @@ export async function readRankingRevision(
   );
   if (row === undefined) throw new Error("마지막 점수 기록을 확인하지 못했다");
   return row.revision;
+}
+
+/** 게임의 `from` 뒤 기록을 `to`까지 기록 ID 순으로 읽는다. 복합 인덱스를 쓴다 */
+export function recordsAfter(
+  gameId: string,
+  from: string,
+  to: SQL,
+  limit: number,
+) {
+  return sql`
+    SELECT id, player_id, score FROM scores
+    WHERE game_id = ${gameId} AND id > ${from}::bigint AND id <= ${to}
+    ORDER BY game_id, id LIMIT ${limit}
+  `;
 }
 
 export function bestRecords(game: Game) {
