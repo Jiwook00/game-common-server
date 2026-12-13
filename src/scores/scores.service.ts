@@ -39,8 +39,11 @@ export class ScoresService {
     game: Game,
     submission: ScoreSubmission,
   ): Promise<{ score: StoredScore; created: boolean }> {
+    // 저장과 재전송 비교에 같은 직렬화를 쓴다. JSON.stringify는 -0을 0으로 쓴다
     const metadata =
       submission.metadata === null ? null : JSON.stringify(submission.metadata);
+    const storedMetadata: unknown =
+      metadata === null ? null : JSON.parse(metadata);
     // 잠긴 행을 읽은 다음에만 점수 ID를 발급한다. 중복이면 saved가 비어
     // 마지막 ID도 그대로 남는다. Redis 갱신은 이 문장이 커밋된 다음이다.
     const {
@@ -96,7 +99,7 @@ export class ScoresService {
     if (
       existing.playerId !== submission.playerId ||
       existing.score !== submission.score ||
-      !isDeepStrictEqual(existing.metadata, submission.metadata)
+      !isDeepStrictEqual(existing.metadata, storedMetadata)
     ) {
       throw new ConflictException(
         "같은 requestId가 다른 내용으로 이미 기록되었다",

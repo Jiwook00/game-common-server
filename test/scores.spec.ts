@@ -231,6 +231,20 @@ describe("B 점수 제출과 기록", () => {
     expect(await count()).toBe(1);
   });
 
+  it("B1 메타데이터에 -0이 있어도 같은 원문을 다시 보내면 처음 결과를 돌려준다", async () => {
+    const raw = JSON.stringify({
+      playerId: "p1",
+      requestId: "negative-zero",
+      score: 70,
+    }).replace(/}$/, ',"metadata":{"offset":-0,"nested":[-0.0,{"v":-0}]}}');
+    const send = () =>
+      submit(highKey, raw).set("Content-Type", "application/json");
+    const first = await send().expect(201);
+    const again = await send().expect(200);
+    expect(again.body).toEqual(first.body);
+    expect(await count()).toBe(1);
+  });
+
   it("B1 같은 요청 ID가 동시에 와도 기록은 1개이고 응답은 모두 같다", async () => {
     const body = entry("p1", 70);
     const responses = await Promise.all(
