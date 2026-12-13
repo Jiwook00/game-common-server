@@ -5,7 +5,8 @@
 // 여기서는 서버가 느려도 약속한 속도로 새 요청이 계속 도착한다(ramping-arrival-rate).
 // RATES의 초당 건수마다 STAGE_SECONDS초씩 단계를 만들고, 단계 사이에 GAP_SECONDS초 쉰다
 // (앞 단계가 밀어 둔 줄을 비우고 다음 단계를 시작하게).
-// 시나리오는 하나이고 VU 풀을 함께 쓴다. 지표는 도착한 시각으로 단계(`stage` 태그 = 초당 건수)를 붙인다.
+// 시나리오는 하나이고 VU 풀을 함께 쓴다. 지표는 도착한 시각으로 단계(`stage` 태그 = 초당 건수)를 붙인다. 목표 속도에 오르는 첫 1초와
+// 내리는 구간, 쉬는 구간은 단계에 넣지 않는다(`gap`). 단계 표는 속도가 일정한 유지 구간만 센다.
 //
 // 도착 하나(반복) = 서로 다른 플레이어의 제출 한 건(고유한 requestId RUN_ID-n{번호})이다.
 //   READ_EVERY번째 도착마다 랭킹 Top 10과 내 순위를 읽는다(기본 1: 제출 한 건에 조회 한 건)
@@ -80,12 +81,12 @@ export function scoreFor(n) {
   return (n * 7919 + 17) % (MAX_SCORE + 1);
 }
 
-/** 도착한 시각이 어느 단계의 올림·유지 구간인지. 내리는 구간과 쉬는 구간은 "gap" */
+/** 도착한 시각이 어느 단계의 유지 구간인지. 올리는 1초, 내리는 구간, 쉬는 구간은 "gap" */
 function stageAt(elapsedMs) {
   const block = Math.floor(elapsedMs / 1000 / BLOCK_SECONDS);
   const within = elapsedMs / 1000 - block * BLOCK_SECONDS;
   const rate = RATES[block];
-  return rate !== undefined && within < STAGE_SECONDS + 1
+  return rate !== undefined && within >= 1 && within < STAGE_SECONDS + 1
     ? String(rate)
     : "gap";
 }
