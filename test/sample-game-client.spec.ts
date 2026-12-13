@@ -9,6 +9,7 @@ import {
   createGameClient,
   GameServerError,
 } from "../examples/sample-game/gcs-client.js";
+import { createOutbox } from "../examples/sample-game/outbox.js";
 import { AppModule } from "../src/app.module";
 import { loadConfig } from "../src/config/config";
 import { runMigrations } from "../src/db/migrate";
@@ -153,5 +154,56 @@ describe("D8 샘플 게임 클라이언트", () => {
     const client = createGameClient({ baseUrl: `${baseUrl}/`, gameKey });
     await client.submitScore({ playerId: "p1", score: 250 });
     expect((await client.getRankings()).rankings).toHaveLength(1);
+  });
+
+  it("D8 응답을 놓친 제출은 플레이어를 바꾼 뒤에도 처음 본문 그대로 다시 보낸다", async () => {
+    const client = createGameClient({ baseUrl, gameKey });
+    let lose = true;
+    const outbox = createOutbox(async (entry) => {
+      const saved = await client.submitScore(entry);
+      if (lose) {
+        lose = false;
+        throw new TypeError("응답을 놓쳤다");
+      }
+      return saved;
+    });
+    const form = { playerId: "first" };
+    outbox.hold({ playerId: form.playerId, score: 300, metadata: { r: [1] } });
+
+    const lost = await outbox.send();
+    expect(lost).toMatchObject({ ok: false, latest: true });
+    // 화면에서 플레이어 이름을 바꿨다
+    form.playerId = "second";
+    const retried = await outbox.send();
+    expect(retried).toMatchObject({ ok: true, latest: true });
+    expect(outbox.pending).toBeUndefined();
+
+    const { rankings } = await client.getRankings();
+    expect(rankings.map((row) => [row.playerId, row.score])).toEqual([
+      ["first", 300],
+    ]);
+  });
+
+  it("D8 이전 제출의 늦은 응답이 더 새 제출의 재시도 상태를 지우지 않는다", async () => {
+    const client = createGameClient({ baseUrl, gameKey });
+    let releaseOld: (() => void) | undefined;
+    const outbox = createOutbox(async (entry) => {
+      if (entry.playerId === "old") {
+        await new Promise<void>((resolve) => {
+          releaseOld = resolve;
+        });
+        return client.submitScore(entry);
+      }
+      throw new TypeError("새 제출은 연결 실패");
+    });
+
+    outbox.hold({ playerId: "old", score: 500 });
+    const oldSend = outbox.send();
+    const newer = outbox.hold({ playerId: "new", score: 200 });
+    expect(await outbox.send()).toMatchObject({ ok: false, latest: true });
+
+    releaseOld?.();
+    expect(await oldSend).toMatchObject({ ok: true, latest: false });
+    expect(outbox.pending).toBe(newer);
   });
 });
