@@ -1,0 +1,101 @@
+# EC2에 처음 배포하기
+
+AWS 계정과 Cloudflare의 `dwook.co` DNS 편집 권한이 필요하다. EC2와 DNS는 아래 순서로 준비한다.
+
+## 1. 서울에 인스턴스 만들기
+
+EC2 콘솔에서 **아시아 태평양(서울), `ap-northeast-2`**를 선택하고 **인스턴스 시작**을 누른다.
+
+- AMI는 Ubuntu Server 24.04 LTS **64비트 Arm**, 인스턴스는 온디맨드 `t4g.small`(2 vCPU, 2 GiB RAM)로 고른다. 시작 설정의 **크레딧 사양**은 **Standard**로 둔다.
+- 루트 볼륨은 암호화한 `gp3` 20 GiB로 설정하고 **종료 시 삭제**를 켠다.
+- 인터넷 게이트웨이로 연결된 퍼블릭 서브넷을 선택하고 **퍼블릭 IP 자동 할당**을 켠다. 재시작 때 주소가 바뀔 수 있으므로, 시작 후 콘솔에서 현재 퍼블릭 IPv4를 확인한다.
+- SSH 키 페어를 만들거나 사용할 수 있는 키 페어를 선택한다. 새로 만든 키 파일은 다운로드한 컴퓨터에 보관한다.
+
+인바운드 보안 그룹 규칙은 다음 세 개를 둔다. 기본 아웃바운드 규칙은 Docker 이미지 다운로드와 인증서 발급에 사용한다.
+
+| 프로토콜 | 포트 | 소스                        | 용도                                   |
+| -------- | ---- | --------------------------- | -------------------------------------- |
+| TCP      | 80   | 모든 IPv4                   | Caddy의 인증서 검증과 HTTPS 리다이렉트 |
+| TCP      | 443  | 모든 IPv4                   | HTTPS API                              |
+| TCP      | 22   | 내 IP (`<내-공인-IPv4>/32`) | SSH 관리                               |
+
+월 예상 비용은 **약 21 USD**다(2026-12-13 서울 공개 요금, 730시간). Linux `t4g.small`은 시간당 $0.0208로 $15.18, `gp3` 20 GiB는 GiB당 월 $0.0912로 $1.82, 퍼블릭 IPv4는 시간당 $0.005로 $3.65다. 세금, 인터넷 전송량, 별도 스냅샷 비용은 사용량에 따라 추가될 수 있다. [서울 EC2 요금표](https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonEC2/current/ap-northeast-2/index.csv) · [퍼블릭 IPv4 요금](https://aws.amazon.com/vpc/pricing/)
+
+## 2. SSH로 접속해 Docker 설치하기
+
+내 컴퓨터에서 자리표시를 내려받은 키 파일 경로와 EC2 콘솔의 퍼블릭 IPv4로 바꾼다.
+
+```sh
+chmod 400 '<키-파일-경로>'
+ssh -i '<키-파일-경로>' ubuntu@'<EC2-퍼블릭-IPv4>'
+```
+
+아래부터는 SSH로 접속한 Ubuntu에서 실행한다. Docker 공식 APT 저장소에서 엔진과 Compose 플러그인을 설치한다. [Ubuntu 설치 안내](https://docs.docker.com/engine/install/ubuntu/)
+
+```sh
+sudo apt-get update
+sudo apt-get install -y ca-certificates curl git openssl
+sudo install -m 0755 -d /etc/apt/keyrings
+sudo curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+sudo chmod a+r /etc/apt/keyrings/docker.asc
+. /etc/os-release
+printf 'Types: deb\nURIs: https://download.docker.com/linux/ubuntu\nSuites: %s\nComponents: stable\nArchitectures: %s\nSigned-By: /etc/apt/keyrings/docker.asc\n' \
+  "$VERSION_CODENAME" "$(dpkg --print-architecture)" | sudo tee /etc/apt/sources.list.d/docker.sources >/dev/null
+sudo apt-get update
+sudo apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+sudo systemctl enable --now docker
+sudo docker compose version
+```
+
+## 3. 저장소를 받고 .env 만들기
+
+```sh
+git clone https://github.com/Jiwook00/game-common-server.git
+cd game-common-server
+```
+
+다음 명령은 현재 디렉터리에 권한이 `600`인 `.env`를 만든다. 비밀번호와 관리자 토큰에는 각각 새로 생성한 32바이트 난수를 16진수로 넣는다. 기존 `.env`가 있으면 파일 생성을 거절한다.
+
+```sh
+(set -euC; umask 077; db_password=$(openssl rand -hex 32); admin_token=$(openssl rand -hex 32); printf 'DEPLOY_DOMAIN=game-server.dwook.co\nPOSTGRES_PASSWORD=%s\nADMIN_TOKEN=%s\n' "$db_password" "$admin_token" > .env)
+```
+
+PostgreSQL은 새 볼륨을 초기화할 때 이 비밀번호를 적용한다. 운영 중 비밀번호를 바꾸려면 PostgreSQL 역할의 비밀번호와 `.env`를 같이 갱신해야 한다. 평소 재배포에는 기존 `.env`를 그대로 쓴다. 구성을 확인할 때는 값이 출력되지 않는 `config --quiet`를 사용한다.
+
+```sh
+sudo docker compose -p gcs-prod -f compose.prod.yaml config --quiet
+```
+
+## 4. Cloudflare에 DNS 레코드 만들기
+
+Cloudflare의 `dwook.co` 영역에서 **DNS → Records → Add record**를 연다. `A` 레코드의 이름은 `game-server`, 값은 `<EC2-퍼블릭-IPv4>`, 프록시 상태는 **DNS only**(회색 구름), TTL은 **Auto**로 저장한다. ARM 인스턴스에 퍼블릭 IPv4만 구성했으므로 이 이름에는 `AAAA` 레코드를 추가하지 않는다. 이 레코드로 접속하는 클라이언트는 EC2에 직접 연결되고, HTTPS 인증서는 Caddy가 발급하고 갱신한다. [Cloudflare 프록시 상태](https://developers.cloudflare.com/dns/proxy-status/) · [Caddy 자동 HTTPS](https://caddyserver.com/docs/automatic-https)
+
+내 컴퓨터에서 `dig +short A game-server.dwook.co`를 실행해 현재 EC2 퍼블릭 IPv4가 나오는지 확인한다.
+
+## 5. 서버 띄우고 외부에서 확인하기
+
+EC2의 저장소 디렉터리에서 실행한다.
+
+```sh
+sudo docker compose -p gcs-prod -f compose.prod.yaml up --build -d --wait
+sudo docker compose -p gcs-prod -f compose.prod.yaml ps
+```
+
+PostgreSQL·Redis가 준비되면 서버 컨테이너가 시작된다. 컨테이너는 마이그레이션을 한 번 실행하고 성공하면 앱을 시작한다. 이미 적용된 마이그레이션은 건너뛴다. 서버가 정상 응답하면 Caddy가 시작된다. `--wait`는 컨테이너 상태를 확인하며, 공개 인증서 발급은 아래 HTTPS 요청으로 확인한다.
+
+EC2 밖에 있는 컴퓨터에서 다음 명령을 실행한다. HTTPS는 200과 `status: "ok"`를 반환해야 한다. 3000·5432·6379에는 연결이 실패하거나 시간 초과가 나야 한다.
+
+```sh
+curl -fsS -w '\nHTTP %{http_code}\n' https://game-server.dwook.co/health
+nc -vz -w 3 game-server.dwook.co 3000
+nc -vz -w 3 game-server.dwook.co 5432
+nc -vz -w 3 game-server.dwook.co 6379
+```
+
+HTTPS가 실패하면 먼저 DNS 응답과 보안 그룹의 80·443을 확인한 뒤, EC2에서 `sudo docker compose -p gcs-prod -f compose.prod.yaml logs --tail=100 caddy server`를 실행해 인증서와 서버 상태를 확인한다.
+
+## 6. 중지하거나 비용 정리하기
+
+- **앱만 중지**하려면 `sudo docker compose -p gcs-prod -f compose.prod.yaml down`을 실행한다. 데이터와 인증서 볼륨은 남고, EC2 비용도 계속 청구된다. 같은 디렉터리에서 5단계의 명령으로 앱을 다시 띄울 수 있다.
+- **잠시 쉬려면** EC2 콘솔에서 **인스턴스 상태 → 인스턴스 중지**를 누른다. 중지 중에는 컴퓨팅 요금이 멈추고 EBS 요금은 계속 발생한다. 다시 시작하면 퍼블릭 IPv4를 확인해 바뀐 경우 Cloudflare의 A 레코드를 갱신한다. [EC2 중지와 시작](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/Stop_Start.html)
+- **완전히 내리려면** 보존할 데이터가 있을 때 먼저 백업하고, **인스턴스 상태 → 인스턴스 종료**를 누른다. 콘솔에서 남은 EBS 볼륨·스냅샷과 별도로 할당한 퍼블릭 주소가 있는지 확인해 필요 없는 항목을 삭제하거나 해제한다. Cloudflare에서도 A 레코드를 삭제한다.

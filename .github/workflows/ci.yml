@@ -85,3 +85,15 @@ jobs:
       - name: 내리기
         if: always()
         run: docker compose down --volumes
+      - name: 운영 설정의 HTTPS·마이그레이션·포트 확인 (F2)
+        run: |
+          (umask 077; printf 'DEPLOY_DOMAIN=localhost\nPOSTGRES_PASSWORD=%s\nADMIN_TOKEN=%s\n' \
+            "$(openssl rand -hex 32)" "$(openssl rand -hex 32)" > .env.prod-ci)
+          docker compose --env-file .env.prod-ci -p gcs-prod-ci -f compose.prod.yaml up --build -d --wait
+          sh test/production-compose.sh --env-file .env.prod-ci -p gcs-prod-ci
+      - name: 운영 설정 실패 로그 보기
+        if: failure() && hashFiles('.env.prod-ci') != ''
+        run: docker compose --env-file .env.prod-ci -p gcs-prod-ci -f compose.prod.yaml logs
+      - name: 운영 설정 내리기
+        if: always() && hashFiles('.env.prod-ci') != ''
+        run: docker compose --env-file .env.prod-ci -p gcs-prod-ci -f compose.prod.yaml down --volumes
