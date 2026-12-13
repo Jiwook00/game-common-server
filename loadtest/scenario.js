@@ -4,8 +4,10 @@
 // 플레이어 한 명 = VU 하나(p1, p2, …). VU마다 ITERATIONS번 반복하고, 반복마다
 //   1. 고유한 requestId(RUN_ID-v{VU}-i{반복})로 점수를 제출한다
 //      RESEND_EVERY번째 반복은 같은 요청을 동시에 두 번 보낸다(재전송, 기록은 1개여야 한다)
+//      RETRIES를 주면 성공을 받지 못한 요청을 같은 requestId로 그만큼 다시 보낸다(실제 클라이언트처럼)
 //   2. 랭킹 Top 10과 내 순위를 읽는다(MODE=submit이면 건너뛴다)
 // 점수는 (VU, 반복)으로 정해지는 값이라 verify.mjs가 DB의 점수와 다시 맞춰 본다.
+import { sleep } from "k6";
 import http from "k6/http";
 import exec from "k6/execution";
 import { Counter, Rate, Trend } from "k6/metrics";
@@ -18,6 +20,7 @@ const ITERATIONS = Number(__ENV.ITERATIONS || 10);
 const RESEND_EVERY = Number(__ENV.RESEND_EVERY || 5);
 const MAX_SCORE = Number(__ENV.MAX_SCORE || 1000000);
 const MODE = __ENV.MODE || "mixed";
+const RETRIES = Number(__ENV.RETRIES || 0);
 
 export const options = {
   discardResponseBodies: true,
@@ -44,6 +47,8 @@ const resendMismatch = new Counter("resend_mismatch");
 const status5xx = new Counter("status_5xx");
 const status4xx = new Counter("status_4xx");
 const networkErrors = new Counter("network_errors");
+const retries = new Counter("retries");
+const gaveUp = new Counter("gave_up");
 
 const headers = { "Content-Type": "application/json", "X-Game-Key": GAME_KEY };
 
@@ -77,28 +82,39 @@ function submit(vu, iteration, playerId) {
   };
   uniqueSubmits.add(1);
 
+  let ok;
   if (iteration % RESEND_EVERY === 0) {
     // 같은 requestId를 동시에 두 번 보낸다. 하나는 201, 하나는 200이어야 한다
     const responses = http.batch([request, request]);
-    responses.forEach((response) => recordSubmit(response, requestId));
+    const results = responses.map(recordSubmit);
+    ok = results.some(Boolean);
     const statuses = responses.map((r) => r.status).sort();
     resendPairs.add(1);
     if (statuses[0] !== 200 || statuses[1] !== 201) resendMismatch.add(1);
   } else {
-    recordSubmit(http.post(request.url, body, request.params), requestId);
+    ok = recordSubmit(http.post(request.url, body, request.params));
+  }
+
+  for (let attempt = 1; !ok && attempt <= RETRIES; attempt += 1) {
+    sleep(attempt * 0.5 + Math.random() * 0.5);
+    retries.add(1);
+    ok = recordSubmit(http.post(request.url, body, request.params));
+  }
+  if (!ok) {
+    gaveUp.add(1);
+    // verify.mjs가 이 줄로 "오류를 받은 요청"과 "조용히 사라진 요청"을 가른다
+    console.log(`GAVE_UP ${requestId}`);
   }
 }
 
-function recordSubmit(response, requestId) {
+/** 시도 하나를 센다. 성공(201·200)이면 true */
+function recordSubmit(response) {
   submitRequests.add(1);
   submitDuration.add(response.timings.duration);
   const failed = response.status !== 201 && response.status !== 200;
   submitFailed.add(failed);
-  if (failed) {
-    recordStatus(response.status);
-    // verify.mjs가 이 줄로 "오류를 받은 요청"과 "조용히 사라진 요청"을 가른다
-    console.log(`FAILED_SUBMIT ${requestId} ${response.status}`);
-  }
+  if (failed) recordStatus(response.status);
+  return !failed;
 }
 
 function recordStatus(status) {

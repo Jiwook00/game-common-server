@@ -9,6 +9,7 @@
 #
 # 선택: VUS(1000) ITERATIONS(10) RESEND_EVERY(5) MAX_SCORE(1000000)
 #       MODE(mixed: 제출+조회, submit: 제출만, read: 조회만)
+#       RETRIES(0): 성공을 받지 못한 제출을 같은 requestId로 다시 보내는 횟수
 #       GAME_ID·GAME_KEY를 주면 게임을 새로 등록하지 않고 그 게임을 쓴다(MODE=read용)
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -16,7 +17,7 @@ cd "$(dirname "$0")/.."
 : "${BASE_URL:?BASE_URL이 없다}" "${DATABASE_URL:?DATABASE_URL이 없다}" "${REDIS_URL:?REDIS_URL이 없다}"
 export RUN_ID="${RUN_ID:-$(date +%Y%m%d%H%M%S)}"
 export VUS="${VUS:-1000}" ITERATIONS="${ITERATIONS:-10}" RESEND_EVERY="${RESEND_EVERY:-5}"
-export MAX_SCORE="${MAX_SCORE:-1000000}" MODE="${MODE:-mixed}"
+export MAX_SCORE="${MAX_SCORE:-1000000}" MODE="${MODE:-mixed}" RETRIES="${RETRIES:-0}"
 export OUT="loadtest/results/$RUN_ID"
 K6_IMAGE="grafana/k6:1.4.2"
 mkdir -p "$OUT"
@@ -29,7 +30,7 @@ if [[ -z "${GAME_KEY:-}" ]]; then
   source "$OUT/game.env"
 fi
 export GAME_ID GAME_KEY
-echo "게임: ${GAME_ID}, VU ${VUS}명 × ${ITERATIONS}회, 모드 ${MODE}"
+echo "게임: ${GAME_ID}, VU ${VUS}명 × ${ITERATIONS}회, 모드 ${MODE}, 재시도 ${RETRIES}"
 node loadtest/verify.mjs snapshot
 
 echo "== 부하: k6"
@@ -38,7 +39,7 @@ K6_BASE_URL="$(sed -E 's#//(localhost|127\.0\.0\.1)([:/]|$)#//host.docker.intern
 docker run --rm --add-host=host.docker.internal:host-gateway \
   -v "$PWD/loadtest:/loadtest:ro" -v "$PWD/$OUT:/out" \
   -e BASE_URL="$K6_BASE_URL" -e GAME_KEY -e RUN_ID -e VUS -e ITERATIONS \
-  -e RESEND_EVERY -e MAX_SCORE -e MODE \
+  -e RESEND_EVERY -e MAX_SCORE -e MODE -e RETRIES \
   "$K6_IMAGE" run --quiet --summary-export /out/summary.json \
   --log-output=file=/out/k6-console.log /loadtest/scenario.js |
   tee "$OUT/k6.txt"
