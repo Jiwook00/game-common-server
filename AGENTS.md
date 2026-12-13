@@ -16,16 +16,17 @@ Claude Code, Codex 등 여러 에이전트가 이 파일을 공통 지침으로 
 
 ## 구조
 
-| 경로                 | 내용                                                    |
-| -------------------- | ------------------------------------------------------- |
-| `src/`               | NestJS 앱. 기능마다 모듈 폴더 하나(`health/`, `db/` 등) |
-| `src/db/`            | Drizzle 스키마, 마이그레이션 실행기, `migrations/`(SQL) |
-| `examples/`          | 게임을 붙이는 예(`sample-game/`). 서버 코드와 별개다    |
-| `test/`              | 실제 PostgreSQL·Redis에 붙는 테스트와 `support/` 도우미 |
-| `docs/acceptance.md` | 합격 기준(영역 ID)                                      |
-| `docs/decisions/`    | 결정 기록                                               |
-| `scripts/`           | 시크릿 검사, 훅 설치                                    |
-| `compose.yaml`       | 서버·PostgreSQL·Redis를 한 번에 띄운다                  |
+| 경로                 | 내용                                                               |
+| -------------------- | ------------------------------------------------------------------ |
+| `src/`               | NestJS 앱. 기능마다 모듈 폴더 하나(`health/`, `db/` 등)            |
+| `src/db/`            | Drizzle 스키마, 마이그레이션 실행기, `migrations/`(SQL)            |
+| `loadtest/`          | k6 부하 시나리오와 준비·검증 스크립트([리포트](docs/load-test.md)) |
+| `examples/`          | 게임을 붙이는 예(`sample-game/`). 서버 코드와 별개다               |
+| `test/`              | 실제 PostgreSQL·Redis에 붙는 테스트와 `support/` 도우미            |
+| `docs/acceptance.md` | 합격 기준(영역 ID)                                                 |
+| `docs/decisions/`    | 결정 기록                                                          |
+| `scripts/`           | 시크릿 검사, 훅 설치                                               |
+| `compose.yaml`       | 서버·PostgreSQL·Redis를 한 번에 띄운다                             |
 
 ## 안전 규칙 (반드시)
 
@@ -44,16 +45,17 @@ Claude Code, Codex 등 여러 에이전트가 이 파일을 공통 지침으로 
 
 ## 명령어
 
-| 명령                        | 하는 일                                                                                               |
-| --------------------------- | ----------------------------------------------------------------------------------------------------- |
-| `npm run check`             | 포맷 검사 → 린트 → 타입 → 시크릿 검사 → 테스트(커밋 전에). 테스트는 PostgreSQL·Redis가 떠 있어야 한다 |
-| `npm run format`            | Prettier로 전체 포맷                                                                                  |
-| `npm run db:up`             | PostgreSQL·Redis만 띄운다(테스트·로컬 개발용)                                                         |
-| `npm run build`             | `dist/`로 컴파일한다                                                                                  |
-| `npm start`                 | 컴파일한 서버를 띄운다. 환경 변수는 `.env.example` 참고                                               |
-| `npm run db:generate`       | `src/db/schema.ts`의 변경으로 마이그레이션 SQL을 만든다                                               |
-| `npm run db:migrate`        | 마이그레이션을 적용한다                                                                               |
-| `docker compose up --build` | 서버·PostgreSQL·Redis를 한 번에 띄운다(서버가 뜰 때 마이그레이션을 적용)                              |
+| 명령                        | 하는 일                                                                                                 |
+| --------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `npm run check`             | 포맷 검사 → 린트 → 타입 → 시크릿 검사 → 테스트(커밋 전에). 테스트는 PostgreSQL·Redis가 떠 있어야 한다   |
+| `npm run format`            | Prettier로 전체 포맷                                                                                    |
+| `npm run db:up`             | PostgreSQL·Redis만 띄운다(테스트·로컬 개발용)                                                           |
+| `npm run build`             | `dist/`로 컴파일한다                                                                                    |
+| `npm start`                 | 컴파일한 서버를 띄운다. 환경 변수는 `.env.example` 참고                                                 |
+| `npm run db:generate`       | `src/db/schema.ts`의 변경으로 마이그레이션 SQL을 만든다                                                 |
+| `npm run db:migrate`        | 마이그레이션을 적용한다                                                                                 |
+| `docker compose up --build` | 서버·PostgreSQL·Redis를 한 번에 띄운다(서버가 뜰 때 마이그레이션을 적용)                                |
+| `npm run loadtest`          | 부하 테스트(준비 → k6 → 정합성 검증). 손으로 돌리고 CI에는 없다. [docs/load-test.md](docs/load-test.md) |
 
 ## 자동 검사
 
