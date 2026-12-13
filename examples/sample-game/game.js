@@ -210,11 +210,10 @@ function setStatus(message, isError = false) {
 /** @param {unknown} error */
 function describe(error) {
   if (error instanceof GameServerError) {
-    return error.status === 403
-      ? "이 주소는 게임에 등록된 출처가 아닙니다(허용 출처 확인)."
-      : `서버가 거절했습니다(${String(error.status)}): ${error.message}`;
+    return `서버가 거절했습니다(${String(error.status)}): ${error.message}`;
   }
-  return "서버에 연결하지 못했습니다.";
+  // 등록되지 않은 출처의 403도 브라우저가 응답을 막아 여기로 온다(개발자 도구 콘솔에 CORS 오류가 보인다)
+  return "서버에 연결하지 못했습니다. 서버 주소와 허용 출처를 확인하세요.";
 }
 
 function last() {
