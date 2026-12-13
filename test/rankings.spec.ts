@@ -288,6 +288,43 @@ describe("C Redis 랭킹", () => {
       .expect(503);
   });
 
+  it("E15 허용된 출처의 503 응답은 브라우저가 Retry-After를 읽을 수 있게 노출한다", async () => {
+    const origin = "https://ranking.example";
+    const id = `ranking-${randomBytes(8).toString("hex")}`;
+    gameIds.push(id);
+    const registered = await api.request
+      .post("/admin/games")
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({
+        id,
+        name: id,
+        scoreOrder: "desc",
+        maxScore: 100,
+        allowedOrigins: [origin],
+      })
+      .expect(201);
+    const { gameKey: key } = registered.body as { gameKey: string };
+    await submit(key, "a", 10);
+    const ok = await api.request
+      .get("/rankings")
+      .set("X-Game-Key", key)
+      .set("Origin", origin)
+      .expect(200);
+    expect(ok.headers["access-control-expose-headers"]).toBe("Retry-After");
+
+    await api.pool.query(
+      "ALTER TABLE scores RENAME COLUMN metadata TO unavailable",
+    );
+    const failed = await api.request
+      .get("/rankings")
+      .set("X-Game-Key", key)
+      .set("Origin", origin)
+      .expect("Retry-After", "1")
+      .expect(503);
+    expect(failed.headers["access-control-allow-origin"]).toBe(origin);
+    expect(failed.headers["access-control-expose-headers"]).toBe("Retry-After");
+  });
+
   it("E15 연결된 Redis의 랭킹 명령이 실패하면 PostgreSQL로 조회한다", async () => {
     const { id, key } = await register("desc");
     await submit(key, "a", 10).expect(201);
