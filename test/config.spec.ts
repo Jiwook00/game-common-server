@@ -1,0 +1,39 @@
+import { describe, expect, it } from "vitest";
+import { loadConfig } from "../src/config/config";
+
+describe("H6 설정 검증", () => {
+  const valid = {
+    DATABASE_URL: "postgres://gcs:gcs@localhost:5432/gcs",
+    REDIS_URL: "redis://localhost:6379",
+  };
+
+  it("H6 필수 값이 모두 있으면 설정을 돌려주고 PORT 기본값은 3000이다", () => {
+    expect(loadConfig(valid)).toEqual({
+      port: 3000,
+      databaseUrl: valid.DATABASE_URL,
+      redisUrl: valid.REDIS_URL,
+    });
+  });
+
+  it("H6 PORT를 숫자로 읽는다", () => {
+    expect(loadConfig({ ...valid, PORT: "8080" }).port).toBe(8080);
+  });
+
+  it("H6 DATABASE_URL이 없으면 어느 변수가 문제인지 밝히며 실패한다", () => {
+    expect(() => loadConfig({ REDIS_URL: valid.REDIS_URL })).toThrow(
+      /DATABASE_URL/,
+    );
+  });
+
+  it("H6 문제가 여러 개면 한 번에 모두 알린다", () => {
+    expect(() =>
+      loadConfig({ REDIS_URL: "http://example.com", PORT: "abc" }),
+    ).toThrow(/DATABASE_URL[\s\S]*REDIS_URL[\s\S]*PORT/);
+  });
+
+  it("H6 주소의 스킴이 틀리면 실패한다", () => {
+    expect(() =>
+      loadConfig({ ...valid, DATABASE_URL: "mysql://localhost/db" }),
+    ).toThrow(/DATABASE_URL/);
+  });
+});
