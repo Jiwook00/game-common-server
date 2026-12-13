@@ -57,4 +57,12 @@ export default defineConfig(
     extends: [tseslint.configs.disableTypeChecked],
     languageOptions: { globals: { ...globals.browser } },
   },
+  {
+    // k6 시나리오는 Node가 아니라 k6(goja)에서 돈다. k6 모듈의 타입이 없어 타입 검사에서 뺀다
+    files: ["loadtest/scenario.js"],
+    extends: [tseslint.configs.disableTypeChecked],
+    languageOptions: {
+      globals: { __ENV: "readonly", __VU: "readonly", __ITER: "readonly" },
+    },
+  },
 );
