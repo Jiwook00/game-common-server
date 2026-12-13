@@ -9,7 +9,7 @@ import { AppModule } from "../src/app.module";
 import { loadConfig } from "../src/config/config";
 import { PG_POOL } from "../src/db/database.module";
 import { runMigrations } from "../src/db/migrate";
-import { redisUrl } from "./support/services";
+import { clearRankingKeys, redisUrl } from "./support/services";
 import { createTestDatabase, type TestDatabase } from "./support/test-database";
 
 const game = {
@@ -44,6 +44,7 @@ describe("게임 등록과 키 발급, 브라우저 연결", () => {
   let pool: Pool;
 
   beforeEach(async () => {
+    await clearRankingKeys(game.id, other.id);
     database = await createTestDatabase();
     await runMigrations(database.url);
     const module = await Test.createTestingModule({
