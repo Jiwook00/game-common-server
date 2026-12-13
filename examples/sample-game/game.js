@@ -1,0 +1,248 @@
+// 반응 속도 게임. 3번의 평균(ms)을 점수로 올린다. 낮을수록 1등이라 게임을 scoreOrder "asc"로 등록한다.
+// 서버와 주고받는 부분은 gcs-client.js의 두 호출(submitScore, getRankings)뿐이다.
+import { createGameClient, GameServerError } from "./gcs-client.js";
+
+const ROUNDS = 3;
+const MAX_SCORE = 9999; // 등록한 maxScore(10000) 안에 둔다
+
+const pad = must("pad");
+const padLabel = must("pad-label");
+const statusLine = must("status");
+const retryButton = must("retry");
+const playerInput = /** @type {HTMLInputElement} */ (must("player"));
+const roundCells = [...must("rounds").children];
+const tbody = must("rankings");
+const boardNote = must("board-note");
+
+/** @type {ReturnType<typeof createGameClient> | undefined} */
+let client;
+/** @type {number[]} */
+let times = [];
+/** @type {"ready" | "waiting" | "go"} */
+let state = "ready";
+let goAt = 0;
+/** @type {ReturnType<typeof setTimeout> | undefined} */
+let timer;
+/** @type {{ score: number, requestId: string, rounds: number[] } | undefined} */
+let unsent;
+
+playerInput.value = remember("player") ?? `guest-${randomSuffix()}`;
+playerInput.addEventListener("change", () => {
+  remember("player", playerInput.value);
+  void refresh();
+});
+
+pad.addEventListener("pointerdown", (event) => {
+  event.preventDefault();
+  press();
+});
+pad.addEventListener("keydown", (event) => {
+  if ((event.key === " " || event.key === "Enter") && !event.repeat) {
+    event.preventDefault();
+    press();
+  }
+});
+retryButton.addEventListener("click", () => void send());
+
+await connect();
+
+async function connect() {
+  try {
+    const { default: config } = await import("./config.js");
+    client = createGameClient(config);
+  } catch {
+    setStatus(
+      "config.js가 없습니다. config.example.js를 config.js로 복사해 게임 키를 넣으세요.",
+      true,
+    );
+    return;
+  }
+  await refresh();
+}
+
+function press() {
+  if (state === "go") {
+    times.push(Math.round(performance.now() - goAt));
+    render();
+    if (times.length < ROUNDS) {
+      ready(`${String(last())} ms. 눌러서 다음 라운드`);
+    } else {
+      void finish();
+    }
+  } else if (state === "waiting") {
+    clearTimeout(timer);
+    ready("너무 일렀어요. 눌러서 다시");
+  } else {
+    if (times.length >= ROUNDS) times = [];
+    start();
+  }
+}
+
+function start() {
+  if (!playerInput.reportValidity()) return;
+  remember("player", playerInput.value);
+  unsent = undefined;
+  retryButton.hidden = true;
+  setStatus("");
+  setState("waiting", "초록색이 되면 누르세요");
+  render();
+  timer = setTimeout(
+    () => {
+      goAt = performance.now();
+      setState("go", "지금!");
+    },
+    1200 + Math.random() * 2300,
+  );
+}
+
+async function finish() {
+  const average = Math.round(
+    times.reduce((sum, time) => sum + time, 0) / ROUNDS,
+  );
+  unsent = {
+    score: Math.min(average, MAX_SCORE),
+    requestId: crypto.randomUUID(),
+    rounds: [...times],
+  };
+  ready("한 번 더 하려면 누르세요");
+  await send();
+}
+
+async function send() {
+  if (client === undefined || unsent === undefined) return;
+  const { score, requestId, rounds } = unsent;
+  retryButton.hidden = true;
+  setStatus(`평균 ${String(score)} ms. 기록하는 중…`);
+  try {
+    await client.submitScore({
+      playerId: playerInput.value,
+      score,
+      requestId,
+      metadata: { rounds },
+    });
+    unsent = undefined;
+    setStatus(`평균 ${String(score)} ms를 기록했습니다.`);
+    await refresh();
+  } catch (error) {
+    // 같은 requestId로 다시 보내므로 응답만 놓친 경우에도 기록은 하나다
+    setStatus(describe(error), true);
+    retryButton.hidden = false;
+  }
+}
+
+async function refresh() {
+  if (client === undefined) return;
+  try {
+    const playerId = /^[A-Za-z0-9_.:@-]{1,64}$/.test(playerInput.value)
+      ? playerInput.value
+      : undefined;
+    const { rankings, me } = await client.getRankings({
+      limit: 10,
+      ...(playerId === undefined ? {} : { playerId }),
+    });
+    tbody.replaceChildren(
+      ...rankings.map((row) =>
+        tr(row.rank, row.playerId, row.score, row.playerId === playerId),
+      ),
+    );
+    if (rankings.length === 0) {
+      boardNote.textContent = "아직 기록이 없습니다.";
+    } else if (me !== undefined && me !== null && me.rank > rankings.length) {
+      boardNote.textContent = `내 순위 ${String(me.rank)}위, 평균 ${String(me.score)} ms`;
+    } else {
+      boardNote.textContent = "";
+    }
+  } catch (error) {
+    boardNote.textContent = describe(error);
+  }
+}
+
+/**
+ * @param {number} rank
+ * @param {string} name
+ * @param {number} score
+ * @param {boolean} mine
+ */
+function tr(rank, name, score, mine) {
+  const row = document.createElement("tr");
+  row.className = mine ? "mine" : "";
+  for (const text of [String(rank), name, `${String(score)} ms`]) {
+    const cell = document.createElement("td");
+    cell.textContent = text;
+    row.append(cell);
+  }
+  return row;
+}
+
+/** @param {string} message */
+function ready(message) {
+  setState("ready", message);
+  setStatus("");
+}
+
+/**
+ * @param {"ready" | "waiting" | "go"} next
+ * @param {string} label
+ */
+function setState(next, label) {
+  state = next;
+  pad.dataset["state"] = next;
+  padLabel.textContent = label;
+}
+
+function render() {
+  roundCells.forEach((cell, index) => {
+    const time = times[index];
+    cell.textContent = time === undefined ? "—" : `${String(time)} ms`;
+    cell.classList.toggle("done", time !== undefined);
+  });
+}
+
+/**
+ * @param {string} message
+ * @param {boolean} [isError]
+ */
+function setStatus(message, isError = false) {
+  statusLine.textContent = message;
+  statusLine.classList.toggle("error", isError);
+}
+
+/** @param {unknown} error */
+function describe(error) {
+  if (error instanceof GameServerError) {
+    return error.status === 403
+      ? "이 주소는 게임에 등록된 출처가 아닙니다(허용 출처 확인)."
+      : `서버가 거절했습니다(${String(error.status)}): ${error.message}`;
+  }
+  return "서버에 연결하지 못했습니다.";
+}
+
+function last() {
+  return times[times.length - 1] ?? 0;
+}
+
+/** @param {string} id */
+function must(id) {
+  const element = document.getElementById(id);
+  if (element === null) throw new Error(`#${id}가 없다`);
+  return element;
+}
+
+function randomSuffix() {
+  return Math.random().toString(36).slice(2, 6);
+}
+
+/**
+ * 이름만 기억한다. 저장소를 쓸 수 없어도 게임은 동작한다.
+ * @param {string} key
+ * @param {string} [value]
+ */
+function remember(key, value) {
+  try {
+    if (value === undefined) return localStorage.getItem(`reaction:${key}`);
+    localStorage.setItem(`reaction:${key}`, value);
+  } catch {
+    // 저장소를 쓸 수 없는 환경(사생활 보호 모드 등)
+  }
+  return null;
+}

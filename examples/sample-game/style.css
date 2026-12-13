@@ -1,0 +1,219 @@
+:root {
+  --bg: #f6f5f1;
+  --surface: #fffefb;
+  --ink: #1d1d1b;
+  --muted: #6b6a64;
+  --line: #e2e0d8;
+  --wait: #2b2b28;
+  --go: #3f8f5b;
+  --mine: #efeadb;
+  --error: #a33b2f;
+  font-family:
+    system-ui,
+    -apple-system,
+    "Apple SD Gothic Neo",
+    "Noto Sans KR",
+    sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  line-height: 1.5;
+}
+
+main {
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 32px 16px 48px;
+}
+
+h1 {
+  margin: 0 0 4px;
+  font-size: 1.5rem;
+  font-weight: 650;
+}
+
+h2 {
+  margin: 0 0 12px;
+  font-size: 1rem;
+  font-weight: 650;
+}
+
+header p {
+  margin: 0 0 24px;
+  color: var(--muted);
+  font-size: 0.9375rem;
+}
+
+.layout {
+  display: grid;
+  gap: 24px;
+  grid-template-columns: 1fr;
+}
+
+@media (min-width: 800px) {
+  .layout {
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+    align-items: start;
+  }
+}
+
+.play,
+.board {
+  padding: 20px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+
+.name {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 16px;
+  font-size: 0.875rem;
+  color: var(--muted);
+}
+
+.name input {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 10px;
+  font: inherit;
+  color: var(--ink);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.name input:invalid {
+  border-color: var(--error);
+}
+
+#pad {
+  display: grid;
+  place-items: center;
+  height: 240px;
+  padding: 16px;
+  text-align: center;
+  font-size: 1.25rem;
+  font-weight: 600;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  cursor: pointer;
+  user-select: none;
+  touch-action: manipulation;
+}
+
+#pad[data-state="waiting"] {
+  background: var(--wait);
+  border-color: var(--wait);
+  color: #fff;
+}
+
+#pad[data-state="go"] {
+  background: var(--go);
+  border-color: var(--go);
+  color: #fff;
+}
+
+#pad:focus-visible,
+button:focus-visible,
+input:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
+#rounds {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin: 12px 0;
+  padding: 0;
+  list-style: none;
+}
+
+#rounds li {
+  padding: 8px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  background: var(--bg);
+  border-radius: 8px;
+}
+
+#rounds li.done {
+  color: var(--ink);
+}
+
+#status {
+  min-height: 3em;
+  margin: 0;
+  font-size: 0.9375rem;
+}
+
+#status.error {
+  color: var(--error);
+}
+
+#retry {
+  padding: 8px 14px;
+  font: inherit;
+  font-size: 0.875rem;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--ink);
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+th,
+td {
+  padding: 8px 6px;
+  text-align: left;
+  border-bottom: 1px solid var(--line);
+}
+
+th {
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+th:first-child,
+td:first-child {
+  width: 3.5em;
+}
+
+th:last-child,
+td:last-child {
+  text-align: right;
+}
+
+td:nth-child(2) {
+  overflow-wrap: anywhere;
+}
+
+tr.mine td {
+  background: var(--mine);
+  font-weight: 600;
+}
+
+#board-note {
+  margin: 12px 0 0;
+  font-size: 0.875rem;
+  color: var(--muted);
+}

@@ -51,4 +51,10 @@ export default defineConfig(
       eqeqeq: ["error", "always"],
     },
   },
+  {
+    // 샘플 게임 화면은 브라우저에서 도는 파일이다. tsconfig(Node 전용)에 넣지 않는다
+    files: ["examples/sample-game/game.js", "examples/sample-game/config*.js"],
+    extends: [tseslint.configs.disableTypeChecked],
+    languageOptions: { globals: { ...globals.browser } },
+  },
 );
