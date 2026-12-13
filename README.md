@@ -41,6 +41,7 @@ npm run check      # 포맷 → 린트 → 타입 → 시크릿 → 테스트
 | 문서                                          | 내용                                               |
 | --------------------------------------------- | -------------------------------------------------- |
 | [`docs/acceptance.md`](docs/acceptance.md)    | 합격 기준. 테스트 이름에 붙은 ID가 여기를 가리킨다 |
+| [`docs/scores.md`](docs/scores.md)            | 점수 제출과 랭킹 API, 처리 흐름                    |
 | [`docs/decisions/`](docs/decisions/README.md) | 결정 기록(ORM, 테스트 방식 등)                     |
 | [`AGENTS.md`](AGENTS.md)                      | 작업 방식과 규칙(사람과 AI 에이전트 공통)          |
 
