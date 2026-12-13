@@ -17,7 +17,7 @@
 
 ## 서버 구성
 
-EC2 한 대 안에서 Caddy·서버·PostgreSQL·Redis가 Docker Compose로 돈다. 바깥에서는 443만 열린다.
+EC2 한 대 안에서 Caddy·서버·PostgreSQL·Redis가 Docker Compose로 돈다. 바깥에는 Caddy의 80·443만 연다. API는 443(HTTPS)으로 받고, 80은 인증서 발급 확인과 HTTPS로 넘기는 리다이렉트에만 쓴다. SSH(22)는 관리자 IP에만 연다([배포 절차](docs/deploy.md)). PostgreSQL·Redis 포트는 바깥에 게시하지 않는다.
 
 ```mermaid
 flowchart LR
@@ -27,13 +27,14 @@ flowchart LR
         Admin["관리자"]
     end
     subgraph EC2["EC2 한 대 · Docker Compose"]
-        Caddy["Caddy<br/>HTTPS 443"] --> Server["NestJS 서버"]
+        Caddy["Caddy<br/>HTTPS 443 · 80은 리다이렉트"] --> Server["NestJS 서버"]
         Server -->|"원본: 게임, 점수"| PostgreSQL[("PostgreSQL")]
         Server -->|"랭킹, 키 확인 캐시"| Redis[("Redis")]
     end
     Browser -->|"X-Game-Key"| Caddy
     Backend -->|"X-Game-Key"| Caddy
     Admin -->|"관리자 토큰"| Caddy
+    Admin -.->|"SSH 22 · 관리자 IP만"| EC2
 ```
 
 ## 점수 제출과 랭킹 조회
