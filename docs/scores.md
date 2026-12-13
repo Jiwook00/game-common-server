@@ -59,7 +59,7 @@
 
 Compose로 서버가 실행 중이면 `docker compose exec server node dist/scores/rebuild-rankings.js`로 같은 명령을 실행할 수 있다.
 
-Redis가 끊겨도 제출은 PostgreSQL에 기록된다. 조회는 PostgreSQL에서 랭킹을 계산해 답한다. Redis가 돌아온 뒤 키가 비었거나 갱신이 누락됐다면 다음 조회에서 해당 게임을 다시 채운다. Redis 명령을 직접 실습할 수 있다. [Redis 공부 노트](learning/redis-sorted-set.md)
+Redis가 끊겨도 제출은 PostgreSQL에 기록된다. 조회는 PostgreSQL에서 랭킹을 계산해 답한다. Redis가 돌아온 뒤 갱신이 누락됐다면 다음 조회가 빠진 기록만 DB에서 읽어 따라잡고, 키가 비었다면 해당 게임을 다시 채운다. Redis 명령을 직접 실습할 수 있다. [Redis 공부 노트](learning/redis-sorted-set.md) · [재구성과 따라잡기](learning/redis-rebuild-catchup.md)
 
 ## 흐름
 

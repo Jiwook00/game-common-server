@@ -15,6 +15,7 @@ import {
   latestRecordId,
   rankedRecordEntries,
 } from "../src/scores/ranking-records";
+import { RankingCache } from "../src/scores/ranking-cache";
 import { RankingsService } from "../src/scores/rankings.service";
 import type { INestApplication } from "@nestjs/common";
 import type { Redis } from "ioredis";
@@ -329,5 +330,230 @@ describe("C Redis 랭킹", () => {
       me: { rank: 2, score: 20 },
     });
     expect(await api.redis.zcard(keys(id)[0])).toBe(3);
+  });
+  async function lastScoreId(id: string): Promise<string> {
+    const { rows } = await api.pool.query<{ id: string }>(
+      "SELECT last_score_id::text AS id FROM games WHERE id = $1",
+      [id],
+    );
+    const last = rows[0]?.id;
+    if (last === undefined) throw new Error("마지막 기록 ID가 없다");
+    return last;
+  }
+
+  async function databaseOrder(id: string, direction: "asc" | "desc") {
+    const { rows } = await api.pool.query<{ member: string; player: string }>(
+      `SELECT lpad(id::text, 19, '0') AS member, player_id AS player
+       FROM (
+         SELECT DISTINCT ON (player_id) id, player_id, score
+         FROM scores WHERE game_id = $1
+         ORDER BY player_id, score ${direction}, id
+       ) best ORDER BY score ${direction}, id`,
+      [id],
+    );
+    return rows;
+  }
+
+  async function redisRevision(id: string) {
+    return api.redis.hget(keys(id)[1], "!revision");
+  }
+
+  it("E17 조회가 읽은 DB 마지막 기록보다 Redis가 앞서 있으면 재구성하지 않고 Redis로 답한다", async () => {
+    const { id, key } = await register("desc");
+    await submit(key, "a", 10);
+    const before = await lastScoreId(id);
+    await submit(key, "b", 20);
+    // 조회가 b의 커밋보다 먼저 DB의 마지막 기록 ID를 읽은 상황이다
+    await api.pool.query("UPDATE games SET last_score_id = $2 WHERE id = $1", [
+      id,
+      before,
+    ]);
+    const cache = api.app.get(RankingCache);
+    const replace = vi.spyOn(cache, "replace");
+    try {
+      expect((await rankings(key)).body).toMatchObject({
+        rankings: [
+          { rank: 1, playerId: "b", score: 20 },
+          { rank: 2, playerId: "a", score: 10 },
+        ],
+      });
+      expect(replace).not.toHaveBeenCalled();
+    } finally {
+      replace.mockRestore();
+    }
+  });
+
+  it("E18 놓친 갱신 뒤로 버려진 기록까지 빠진 기록만 DB에서 읽어 따라잡는다", async () => {
+    const { id, key } = await register("desc");
+    await submit(key, "a", 10);
+    const offline = await start(await unreachable(redisUrl));
+    await submit(key, "b", 30, offline);
+    // 이전 기록(b)이 Redis에 없어 아래 두 갱신은 버려진다
+    await submit(key, "c", 20);
+    await submit(key, "a", 40);
+    expect(await api.redis.zcard(keys(id)[0])).toBe(1);
+
+    const cache = api.app.get(RankingCache);
+    const replace = vi.spyOn(cache, "replace");
+    const catchUp = vi.spyOn(cache, "catchUp");
+    try {
+      expect((await rankings(key, "?playerId=c")).body).toMatchObject({
+        rankings: [
+          { rank: 1, playerId: "a", score: 40 },
+          { rank: 2, playerId: "b", score: 30 },
+          { rank: 3, playerId: "c", score: 20 },
+        ],
+        me: { rank: 3, playerId: "c", score: 20 },
+      });
+      expect(replace).not.toHaveBeenCalled();
+      expect(catchUp).toHaveBeenCalledTimes(1);
+      expect(await redisRevision(id)).toBe(
+        (await lastScoreId(id)).padStart(19, "0"),
+      );
+      expect(await api.redis.zrange(keys(id)[0], 0, -1)).toEqual(
+        (await databaseOrder(id, "desc")).map(({ member }) => member),
+      );
+    } finally {
+      replace.mockRestore();
+      catchUp.mockRestore();
+    }
+  });
+
+  it.each(["asc", "desc"] as const)(
+    "E18 %s Redis 갱신이 뒤섞여 도착해도 따라잡은 랭킹이 DB 정렬과 같다",
+    async (direction) => {
+      const { id, key } = await register(direction);
+      const offline = await start(await unreachable(redisUrl));
+      for (let index = 0; index < 40; index += 1) {
+        await submit(key, `p${String(index % 13)}`, (index * 37) % 50, offline);
+      }
+      const { rows } = await api.pool.query<{
+        id: string;
+        playerId: string;
+        score: number;
+      }>(
+        `SELECT id::text, player_id AS "playerId", score
+         FROM scores WHERE game_id = $1 ORDER BY scores.id`,
+        [id],
+      );
+      const game = await api.app.get(GamesService).findByKey(key);
+      if (game === undefined) throw new Error("테스트 게임을 찾지 못했다");
+      const cache = api.app.get(RankingCache);
+      // 커밋 순서와 다르게 도착한 갱신: 짝수 번째를 먼저, 홀수 번째를 거꾸로
+      const arrival = [
+        ...rows.filter((_, index) => index % 2 === 0),
+        ...rows.filter((_, index) => index % 2 === 1).reverse(),
+      ];
+      for (const record of arrival) {
+        const index = rows.indexOf(record);
+        await cache.update(game, rows[index - 1]?.id ?? "0", record);
+      }
+
+      const expected = await databaseOrder(id, direction);
+      const replace = vi.spyOn(cache, "replace");
+      const response = await rankings(key, "?limit=100&playerId=p7");
+      expect(replace).not.toHaveBeenCalled();
+      replace.mockRestore();
+      expect(
+        (response.body as { rankings: { playerId: string }[] }).rankings.map(
+          ({ playerId }) => playerId,
+        ),
+      ).toEqual(expected.map(({ player }) => player));
+      expect(response.body).toMatchObject({
+        me: {
+          rank: expected.findIndex(({ player }) => player === "p7") + 1,
+        },
+      });
+      expect(await api.redis.zrange(keys(id)[0], 0, -1)).toEqual(
+        expected.map(({ member }) => member),
+      );
+      expect(await redisRevision(id)).toBe(rows.at(-1)?.id.padStart(19, "0"));
+    },
+  );
+
+  it("E18 빠진 기록이 1,000건을 넘으면 전체를 다시 채운다", async () => {
+    const { id, key } = await register("desc");
+    await submit(key, "a", 10);
+    await api.pool.query(
+      `WITH inserted AS (
+         INSERT INTO scores (game_id, player_id, request_id, score)
+         SELECT $1, 'bulk' || i, 'bulk' || i, i FROM generate_series(1, 1001) AS i
+         RETURNING id
+       )
+       UPDATE games SET last_score_id = (SELECT max(id) FROM inserted) WHERE id = $1`,
+      [id],
+    );
+    const cache = api.app.get(RankingCache);
+    const replace = vi.spyOn(cache, "replace");
+    const catchUp = vi.spyOn(cache, "catchUp");
+    try {
+      expect((await rankings(key, "?limit=2")).body).toMatchObject({
+        rankings: [
+          { rank: 1, playerId: "bulk1001" },
+          { rank: 2, playerId: "bulk1000" },
+        ],
+      });
+      expect(catchUp).not.toHaveBeenCalled();
+      expect(replace).toHaveBeenCalledTimes(1);
+      expect(await api.redis.zcard(keys(id)[0])).toBe(1002);
+    } finally {
+      replace.mockRestore();
+      catchUp.mockRestore();
+    }
+  });
+
+  it("E19 여러 조회가 동시에 뒤처진 Redis를 보면 서버 안에서 따라잡기를 한 번만 한다", async () => {
+    const { id, key } = await register("desc");
+    await submit(key, "a", 10);
+    const offline = await start(await unreachable(redisUrl));
+    await submit(key, "b", 20, offline);
+    const cache = api.app.get(RankingCache);
+    const catchUp = vi.spyOn(cache, "catchUp");
+    try {
+      const responses = await Promise.all(
+        Array.from({ length: 20 }, () => rankings(key)),
+      );
+      for (const response of responses) {
+        expect(response.body).toMatchObject({
+          rankings: [{ playerId: "b" }, { playerId: "a" }],
+        });
+      }
+      expect(catchUp).toHaveBeenCalledTimes(1);
+      expect(await api.redis.zcard(keys(id)[0])).toBe(2);
+    } finally {
+      catchUp.mockRestore();
+    }
+  });
+
+  it("E19 다른 서버가 재구성 잠금을 쥐고 있으면 재구성하지 않고 DB 기준으로 답한다", async () => {
+    const { id, key } = await register("asc");
+    await submit(key, "a", 10);
+    await submit(key, "b", 5);
+    const lock = `gcs:rankings:{${id}}:rebuild`;
+    await api.redis.set(lock, "other-server", "PX", 10_000);
+    await api.redis.del(...keys(id));
+    const cache = api.app.get(RankingCache);
+    const replace = vi.spyOn(cache, "replace");
+    try {
+      const expected = {
+        rankings: [
+          { rank: 1, playerId: "b", score: 5 },
+          { rank: 2, playerId: "a", score: 10 },
+        ],
+      };
+      expect((await rankings(key)).body).toMatchObject(expected);
+      expect(replace).not.toHaveBeenCalled();
+      expect(await api.redis.exists(...keys(id))).toBe(0);
+      expect(await api.redis.get(lock)).toBe("other-server");
+
+      await api.redis.del(lock);
+      expect((await rankings(key)).body).toMatchObject(expected);
+      expect(replace).toHaveBeenCalledTimes(1);
+      expect(await api.redis.zcard(keys(id)[0])).toBe(2);
+      expect(await api.redis.exists(lock)).toBe(0);
+    } finally {
+      replace.mockRestore();
+      await api.redis.del(lock);
+    }
   });
 });

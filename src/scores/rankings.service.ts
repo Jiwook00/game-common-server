@@ -10,6 +10,7 @@ import {
   rankingRevision,
   readRankingRevision,
   rankedRecordEntries,
+  recordsAfter,
 } from "./ranking-records";
 
 export interface RankingEntry {
@@ -25,6 +26,11 @@ export interface Rankings {
   me?: RankingEntry | null;
 }
 
+/** 이보다 많이 뒤처졌으면 빠진 기록을 나눠 읽지 않고 전체를 다시 채운다 */
+const CATCH_UP_LIMIT = 1000;
+/** 한 조회가 따라잡기를 기다리는 최대 횟수 */
+const MAX_REFRESH = 2;
+
 type Row = {
   rank: number;
   player_id: string;
@@ -35,6 +41,7 @@ type Row = {
 @Injectable()
 export class RankingsService {
   private readonly logger = new Logger(RankingsService.name);
+  private readonly refreshing = new Map<string, Promise<boolean>>();
 
   constructor(
     @Inject(DATABASE) private readonly db: Database,
@@ -45,24 +52,22 @@ export class RankingsService {
     try {
       if (!this.cache.ready) return await this.getFromDatabase(game, query);
       const revision = await readRankingRevision(this.db, game.id);
-      const cached = await this.readRedis(game.id, () =>
-        this.cache.read(game.id, revision, query),
-      );
-      if (cached === undefined) return await this.getFromDatabase(game, query);
-      if (cached !== null)
-        return await this.rankedEntries(game.id, query, cached);
-
-      const snapshot = await this.readSnapshot(game);
-      const rebuilt = await this.readRedis(game.id, async () => {
-        await this.cache.replace(game, snapshot.revision, snapshot.records);
-        const ranks = await this.cache.read(game.id, snapshot.revision, query);
-        // 재구성 도중 갱신·유실되어 이 버전의 캐시를 읽을 수 없을 수 있다.
-        if (ranks === null) return undefined;
-        return ranks;
-      });
-      return rebuilt === undefined
-        ? await this.getFromDatabase(game, query)
-        : await this.rankedEntries(game.id, query, rebuilt);
+      for (let attempt = 0; ; attempt += 1) {
+        const cached = await this.readRedis(game.id, () =>
+          this.cache.read(game.id, revision, query),
+        );
+        if (cached === undefined) break;
+        if (cached.status === "hit")
+          return await this.rankedEntries(game.id, query, cached.ranks);
+        // 따라잡기 도중 더 최신 기록이 커밋됐을 수 있어 한 번 더 따라잡는다.
+        if (attempt === MAX_REFRESH) break;
+        const refreshed = await this.readRedis(game.id, () =>
+          this.refresh(game),
+        );
+        // 다른 서버가 재구성 중이면 그동안 DB 기준으로 응답한다.
+        if (refreshed !== true) break;
+      }
+      return await this.getFromDatabase(game, query);
     } catch (error) {
       if (error instanceof DrizzleQueryError) {
         this.logger.warn(`PostgreSQL 랭킹 조회 실패 (${game.id})`);
@@ -78,12 +83,63 @@ export class RankingsService {
   ): Promise<T | undefined> {
     try {
       return await read();
-    } catch {
+    } catch (error) {
+      if (error instanceof DrizzleQueryError) throw error;
       this.logger.warn(
         `Redis 랭킹 명령 실패로 PostgreSQL에서 랭킹을 계산한다 (${gameId})`,
       );
       return undefined;
     }
+  }
+
+  /**
+   * 뒤처지거나 비어 있는 Redis 랭킹을 DB에 맞춘다. 같은 게임에 동시에 온 조회는
+   * 이 서버 안에서 진행 중인 작업 하나를 함께 기다린다.
+   * 다른 서버가 전체 재구성 잠금을 쥐고 있으면 false
+   */
+  private refresh(game: Game): Promise<boolean> {
+    const running = this.refreshing.get(game.id);
+    if (running !== undefined) return running;
+    const task = this.runRefresh(game).finally(() => {
+      this.refreshing.delete(game.id);
+    });
+    this.refreshing.set(game.id, task);
+    return task;
+  }
+
+  private async runRefresh(game: Game): Promise<boolean> {
+    const from = await this.cache.revision(game.id);
+    if (from !== null) {
+      const gap = await this.readGap(game, from);
+      if (
+        gap.records.length <= CATCH_UP_LIMIT &&
+        (await this.cache.catchUp(game, from, gap.revision, gap.records))
+      )
+        return true;
+    }
+    const token = await this.cache.lock(game.id);
+    if (token === null) return false;
+    try {
+      await this.rebuild(game);
+      return true;
+    } finally {
+      await this.cache.unlock(game.id, token);
+    }
+  }
+
+  /** Redis가 반영한 `from` 뒤의 기록을 같은 스냅샷의 마지막 기록 ID까지 읽는다 */
+  private async readGap(game: Game, from: string) {
+    const { rows } = await this.db.execute<{
+      revision: string;
+      id: string | null;
+      playerId: string;
+      score: number;
+    }>(sql`
+      SELECT revision, gap.id::text, gap.player_id AS "playerId", gap.score
+      FROM (SELECT ${rankingRevision(game.id)} AS revision) version
+      LEFT JOIN LATERAL (${recordsAfter(game.id, from, sql`version.revision::bigint`, CATCH_UP_LIMIT + 1)}) gap ON true
+    `);
+    return toSnapshot(rows);
   }
 
   async rebuild(game: Game): Promise<string> {
@@ -103,13 +159,7 @@ export class RankingsService {
       FROM (SELECT ${rankingRevision(game.id)} AS revision) version
       LEFT JOIN (${bestRecords(game)}) best ON true
     `);
-    const first = rows[0];
-    if (first === undefined)
-      throw new Error("재구성할 랭킹 상태를 읽지 못했다");
-    const records = rows.flatMap(({ id, playerId, score }) =>
-      id === null ? [] : [{ id, playerId, score }],
-    );
-    return { revision: first.revision, records };
+    return toSnapshot(rows);
   }
 
   private async rankedEntries(
@@ -182,4 +232,20 @@ export class RankingsService {
       me: entries.find((entry) => entry.playerId === query.playerId) ?? null,
     };
   }
+}
+
+function toSnapshot(
+  rows: {
+    revision: string;
+    id: string | null;
+    playerId: string;
+    score: number;
+  }[],
+) {
+  const first = rows[0];
+  if (first === undefined) throw new Error("랭킹 상태를 DB에서 읽지 못했다");
+  const records = rows.flatMap(({ id, playerId, score }) =>
+    id === null ? [] : [{ id, playerId, score }],
+  );
+  return { revision: first.revision, records };
 }

@@ -12,7 +12,7 @@ import { PG_POOL } from "../src/db/database.module";
 import { runMigrations } from "../src/db/migrate";
 import type { Game } from "../src/games/game";
 import { GameKeyCache } from "../src/games/game-key-cache";
-import { redisUrl, unreachable } from "./support/services";
+import { clearRankingKeys, redisUrl, unreachable } from "./support/services";
 import { createTestDatabase, type TestDatabase } from "./support/test-database";
 
 const adminToken = randomBytes(32).toString("hex");
@@ -53,6 +53,7 @@ describe("게임 키 Redis 캐시", () => {
   });
 
   async function start(redisAddress = redisUrl) {
+    await clearRankingKeys(game.id);
     database = await createTestDatabase();
     await runMigrations(database.url);
     const module = await Test.createTestingModule({
