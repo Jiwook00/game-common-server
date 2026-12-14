@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>game-common-server</title>
+    <meta
+      name="description"
+      content="여러 게임이 같이 쓰는 랭킹 서버. 새 게임은 서버 코드를 고치지 않고 등록 → 키 → 몇 줄 연결로 붙는다."
+    />
+    <link
+      rel="preload"
+      href="/assets/fonts/gcs-sans.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
+    />
+    <link rel="stylesheet" href="/assets/landing.css" />
+    <script type="module" src="/assets/landing.js"></script>
+  </head>
+  <body>
+    <div class="wrap">
+      <header class="top">
+        <b>game-common-server</b>
+        <span class="health" id="health" data-state="checking" role="status">
+          <i></i><span id="health-text">서버 확인 중</span>
+        </span>
+      </header>
+
+      <h1>
+        여러 게임이 같이 쓰는 랭킹 서버.
+        <span
+          >새 게임은 서버 코드를 고치지 않고 등록 → 키 → 몇 줄 연결로
+          붙는다.</span
+        >
+      </h1>
+
+      <section class="boards" aria-label="지금 붙어 있는 게임">
+        <div class="board" data-game="reaction" data-unit="ms">
+          <div class="board-head">
+            <h2>반응 속도 게임</h2>
+            <a href="/play/">해 보기 →</a>
+          </div>
+          <p class="board-meta">이 서버의 샘플 게임 · 3번 평균, 낮을수록 1등</p>
+          <ol class="rank" aria-live="polite"></ol>
+          <p class="tick">불러오는 중</p>
+        </div>
+        <div class="board" data-game="bogle-4th-pizza">
+          <div class="board-head">
+            <h2>피자 게임</h2>
+            <a href="https://bogle-4th-pizza-game.pages.dev/" rel="noopener"
+              >게임으로 →</a
+            >
+          </div>
+          <p class="board-meta">
+            다른 곳에 올라간 게임 · 랭킹만 이 서버에 둔다
+          </p>
+          <ol class="rank" aria-live="polite"></ol>
+          <p class="tick">불러오는 중</p>
+        </div>
+      </section>
+
+      <section class="facts" aria-label="숫자">
+        <a
+          class="fact"
+          href="https://github.com/Jiwook00/game-common-server#새-게임-붙이기"
+        >
+          <strong>0줄</strong>
+          <span>새 게임을 붙이는 서버 코드</span>
+        </a>
+        <a
+          class="fact"
+          href="https://github.com/Jiwook00/game-common-server/blob/main/docs/load-test.md#배포-서버-결과"
+        >
+          <strong>225건/s</strong>
+          <span>한 게임에 초당 이만큼 들어와도 안정 (배포 서버)</span>
+        </a>
+        <a
+          class="fact"
+          href="https://github.com/Jiwook00/game-common-server/blob/main/docs/load-test.md"
+        >
+          <strong>0건</strong>
+          <span>재시도해도 기록 누락·중복</span>
+        </a>
+      </section>
+
+      <section class="connect" aria-labelledby="connect-title">
+        <div class="connect-text">
+          <h2 id="connect-title">이 게임이 서버에 붙는 방법</h2>
+          <p>
+            서버 쪽 변경은 없다. 관리자 API로 게임을 등록하고, 키를 하나 받아,
+            게임에서 호출 두 개를 부른다.
+          </p>
+          <ol class="steps">
+            <li><span>등록: 정렬 방향, 최대 점수, 허용 출처</span></li>
+            <li><span>게임 키를 한 번 받는다</span></li>
+            <li>
+              <span><code>gcs-client.js</code>와 키를 게임에 넣는다</span>
+            </li>
+          </ol>
+          <p class="more">
+            <a
+              href="https://github.com/Jiwook00/game-common-server/blob/main/docs/connect-a-game.md"
+              >붙이는 순서 →</a
+            >
+          </p>
+        </div>
+        <pre
+          class="code"
+          aria-label="반응 속도 게임이 서버를 부르는 코드"
+        ><code><span class="c">// 반응 속도 게임의 game.js</span>
+<span class="k">import</span> { createGameClient }
+  <span class="k">from</span> <span class="s">"./gcs-client.js"</span>;
+
+<span class="c">// 키는 게임을 등록할 때 한 번 받는다</span>
+<span class="k">const</span> gcs = createGameClient({
+  baseUrl,
+  gameKey,
+});
+
+<span class="k">await</span> gcs.submitScore({ playerId, score });
+<span class="k">const</span> { rankings } =
+  <span class="k">await</span> gcs.getRankings({ limit: <span class="s">5</span> });</code></pre>
+      </section>
+
+      <section class="arch" aria-labelledby="arch-title">
+        <h2 id="arch-title">구성</h2>
+        <svg
+          class="arch-wide"
+          viewBox="0 0 760 156"
+          role="img"
+          aria-label="반응 속도 게임과 피자 게임이 서버 하나를 쓰고, 서버는 원본 기록을 PostgreSQL에, 랭킹과 키 캐시를 Redis에 둔다. Redis가 비면 PostgreSQL로 다시 채운다"
+        >
+          <rect class="game" x="0.5" y="12.5" width="176" height="46" />
+          <text x="16" y="41">반응 속도 게임</text>
+          <rect class="game" x="0.5" y="96.5" width="176" height="46" />
+          <text x="16" y="125">피자 게임</text>
+          <path d="M177 35.5 H226.5 V77.5 H280 M177 119.5 H226.5 V77.5" />
+          <rect x="280.5" y="50.5" width="190" height="54" />
+          <text x="298" y="74">서버 (NestJS)</text>
+          <text class="m" x="298" y="93">게임 키로 게임을 구분</text>
+          <path d="M471 77.5 H520.5 V35.5 H566 M520.5 77.5 V119.5 H566" />
+          <rect x="566.5" y="8.5" width="193" height="54" />
+          <text x="584" y="32">PostgreSQL</text>
+          <text class="m" x="584" y="51">원본 기록</text>
+          <rect x="566.5" y="92.5" width="193" height="54" />
+          <text x="584" y="116">Redis</text>
+          <text class="m" x="584" y="135">랭킹·키 캐시, 비면 다시 채움</text>
+        </svg>
+        <svg
+          class="arch-tall"
+          viewBox="0 0 358 318"
+          role="img"
+          aria-label="반응 속도 게임과 피자 게임이 서버 하나를 쓰고, 서버는 원본 기록을 PostgreSQL에, 랭킹과 키 캐시를 Redis에 둔다. Redis가 비면 PostgreSQL로 다시 채운다"
+        >
+          <rect class="game" x="0.5" y="0.5" width="168" height="46" />
+          <text x="14" y="29">반응 속도 게임</text>
+          <rect class="game" x="189.5" y="0.5" width="168" height="46" />
+          <text x="203" y="29">피자 게임</text>
+          <path d="M84.5 47 V76.5 H273.5 V47 M179.5 76.5 V106" />
+          <rect x="74.5" y="106.5" width="210" height="58" />
+          <text x="92" y="132">서버 (NestJS)</text>
+          <text class="m" x="92" y="152">게임 키로 게임을 구분</text>
+          <path d="M179.5 165 V194.5 H84.5 V224 M179.5 194.5 H273.5 V224" />
+          <rect x="0.5" y="224.5" width="168" height="80" />
+          <text x="14" y="252">PostgreSQL</text>
+          <text class="m" x="14" y="273">원본 기록</text>
+          <rect x="189.5" y="224.5" width="168" height="80" />
+          <text x="203" y="252">Redis</text>
+          <text class="m" x="203" y="273">랭킹·키 캐시</text>
+          <text class="m" x="203" y="292">비면 다시 채움</text>
+        </svg>
+        <p class="note">
+          첫 화면의 랭킹은 게임 키 없이 읽는 공개 경로로 읽는다. 게임마다 공개에
+          동의해야 열리고, 게임을 붙이는 방식과는 별개다.
+        </p>
+      </section>
+
+      <footer>
+        <nav aria-label="더 보기">
+          <a href="https://github.com/Jiwook00/game-common-server">GitHub</a>
+          <a
+            href="https://github.com/Jiwook00/game-common-server/blob/main/docs/architecture.md"
+            >설계 문서</a
+          >
+          <a
+            href="https://github.com/Jiwook00/game-common-server/blob/main/docs/load-test.md#배포-서버-결과"
+            >부하 테스트</a
+          >
+          <a href="https://github.com/Jiwook00/workflow-kit">workflow-kit</a>
+        </nav>
+        <span class="stack">NestJS · PostgreSQL · Redis · EC2 한 대</span>
+        <small class="credit"
+          >글꼴: Pretendard에서 이 페이지 글자만 남긴 GCS Sans
+          <a href="/assets/fonts/LICENSE.txt">(SIL OFL 1.1)</a></small
+        >
+      </footer>
+    </div>
+  </body>
+</html>
