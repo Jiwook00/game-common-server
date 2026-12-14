@@ -4,6 +4,7 @@ import { ConfigModule } from "./config/config.module";
 import { DatabaseModule } from "./db/database.module";
 import { GamesModule } from "./games/games.module";
 import { HealthModule } from "./health/health.module";
+import { PublicRankingsModule } from "./public-rankings/public-rankings.module";
 import { RedisModule } from "./redis/redis.module";
 import { ScoresModule } from "./scores/scores.module";
 
@@ -20,6 +21,7 @@ export class AppModule {
         HealthModule,
         GamesModule,
         ScoresModule,
+        PublicRankingsModule,
       ],
     };
   }

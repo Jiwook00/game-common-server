@@ -43,6 +43,13 @@
       "when": 1797163325885,
       "tag": "0005_game_last_score_id",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797223551917,
+      "tag": "0006_game_public_rankings",
+      "breakpoints": true
     }
   ]
 }

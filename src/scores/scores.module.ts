@@ -10,5 +10,6 @@ import { ScoresService } from "./scores.service";
   imports: [GamesModule],
   controllers: [ScoresController, RankingsController],
   providers: [ScoresService, RankingsService, RankingCache],
+  exports: [RankingsService],
 })
 export class ScoresModule {}
