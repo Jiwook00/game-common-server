@@ -1,0 +1,1 @@
+ALTER TABLE "game_public_rankings" ADD COLUMN "name_key" text;

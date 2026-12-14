@@ -115,6 +115,7 @@ PostgreSQL·Redis에 붙는 테스트는 `npm run check`에서 자동으로 돈�
 | P6  | 운영 설정으로 띄우고 `/`, `/play/`, 공개 경로, `/health`를 HTTPS로 부른다     | `/`와 `/play/`는 Caddy가 정적 파일로 200을 주고, API 경로는 서버가 답한다. `/play/`는 게임 실행 파일(HTML·CSS·JS와 `config.js`)만 내고 `config.example.js` 등 나머지는 404다                                                                                                                                        | CI `compose`(`test/production-compose.sh`) |
 | P7  | 첫 화면에 마지막 기록 시각을 보여 준다                                        | 10초 미만은 "방금", 1분 미만은 "N초 전", 1시간 미만은 "N분 전", 하루 미만은 "N시간 전", 그 이상은 "N일 전"이다(850초 → "14분 전")                                                                                                                                                                                   | `test/time-ago.spec.ts`                    |
 | P8  | 첫 화면이 랭킹을 다시 읽어 새 기록 줄을 칠한다                                | 지난번에 없던 (표시 이름, 점수) 쌍의 줄만 칠한다. 가린 이름이 겹쳐도 바뀌지 않은 줄은 칠하지 않고, 처음 읽을 때는 칠하지 않는다                                                                                                                                                                                     | `test/fresh-rows.spec.ts`                  |
+| P9  | 게임마다 표시 이름을 기록 `metadata`의 키(`nameKey`)에서 읽게 한다            | 공개 응답의 이름 칸에 그 값을 쓰고 `full`/`masked`를 그 값에 적용한다. 값이 없거나 빈 문자열이거나 문자열이 아니면 `playerId`로 대신하지 않고 "이름 없음"이다. `metadata`의 다른 값과 `playerId` 원문은 내보내지 않는다. `nameKey`는 영문·숫자·밑줄 1~64자이거나 `null`(기본, `playerId` 사용)이고 그 밖은 400이다  | `test/public-rankings.spec.ts`             |
 
 ## H. 저장소 뼈대
 

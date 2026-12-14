@@ -33,7 +33,8 @@ export const games = pgTable(
 
 /**
  * 첫 화면의 공개 랭킹에 나와도 된다고 동의한 게임. 행이 있으면 공개, 없으면 비공개다.
- * `player_ids`는 공개 경로에서 닉네임을 보여 주는 방식(전체, 앞 2글자만)이다. 결정 기록 013
+ * `player_ids`는 공개 경로에서 닉네임을 보여 주는 방식(전체, 앞 2글자만), `name_key`는
+ * 표시 이름을 읽을 metadata 키다(없으면 playerId). 결정 기록 013
  */
 export const gamePublicRankings = pgTable(
   "game_public_rankings",
@@ -42,6 +43,8 @@ export const gamePublicRankings = pgTable(
       .primaryKey()
       .references(() => games.id),
     playerIds: text("player_ids", { enum: ["full", "masked"] }).notNull(),
+    // 표시 이름을 읽을 기록 metadata의 키. null이면 playerId를 표시 이름으로 쓴다
+    nameKey: text("name_key"),
   },
   (table) => [
     check(

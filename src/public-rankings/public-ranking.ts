@@ -6,20 +6,58 @@ export type PlayerIdDisplay = "full" | "masked";
 export interface PublicRankingSettings {
   gameId: string;
   playerIds: PlayerIdDisplay;
+  /** 표시 이름을 읽을 기록 metadata의 키. null이면 playerId를 쓴다 */
+  nameKey: string | null;
 }
 
 export const DEFAULT_PUBLIC_LIMIT = 5;
 export const MAX_PUBLIC_LIMIT = 10;
+/** 표시 이름을 읽어야 하는데 없거나 문자열이 아닐 때 쓴다. playerId로 대신하지 않는다 */
+export const MISSING_NAME = "이름 없음";
+const NAME_KEY = /^[A-Za-z0-9_]{1,64}$/;
 
-export function parsePublicRankingSettings(body: unknown): PlayerIdDisplay {
-  const value =
-    typeof body === "object" && body !== null && "playerIds" in body
-      ? body.playerIds
-      : undefined;
-  if (value !== "full" && value !== "masked") {
+export function parsePublicRankingSettings(
+  body: unknown,
+): Omit<PublicRankingSettings, "gameId"> {
+  const { playerIds, nameKey } =
+    typeof body === "object" && body !== null
+      ? (body as Record<string, unknown>)
+      : {};
+  if (playerIds !== "full" && playerIds !== "masked") {
     throw new BadRequestException("playerIds는 full 또는 masked여야 한다");
   }
-  return value;
+  if (
+    nameKey !== undefined &&
+    nameKey !== null &&
+    (typeof nameKey !== "string" || !NAME_KEY.test(nameKey))
+  ) {
+    throw new BadRequestException(
+      "nameKey는 영문·숫자·밑줄 1~64자이거나 null이어야 한다",
+    );
+  }
+  return { playerIds, nameKey: nameKey ?? null };
+}
+
+/**
+ * 공개 응답에 보일 이름. `nameKey`가 있으면 그 기록의 metadata 값을 읽고, 없거나 빈 문자열이거나
+ * 문자열이 아니면 고정 문구를 준다. metadata의 다른 값은 읽지 않는다
+ */
+export function displayName(
+  playerId: string,
+  metadata: unknown,
+  settings: Pick<PublicRankingSettings, "playerIds" | "nameKey">,
+): string {
+  if (settings.nameKey === null) {
+    return displayPlayerId(playerId, settings.playerIds);
+  }
+  const value =
+    typeof metadata === "object" &&
+    metadata !== null &&
+    !Array.isArray(metadata)
+      ? (metadata as Record<string, unknown>)[settings.nameKey]
+      : undefined;
+  if (typeof value !== "string" || value.length === 0) return MISSING_NAME;
+  return displayPlayerId(value, settings.playerIds);
 }
 
 export function parsePublicLimit(query: unknown): number {

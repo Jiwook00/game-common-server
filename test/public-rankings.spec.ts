@@ -81,9 +81,14 @@ describe("P 첫 화면의 공개 랭킹", () => {
     return (response.body as { gameKey: string }).gameKey;
   }
 
-  function publish(id: string, playerIds: unknown): request.Test {
+  function publish(
+    id: string,
+    playerIds: unknown,
+    extra: Record<string, unknown> = {},
+  ): request.Test {
     return admin(server.put(`/admin/games/${id}/public-rankings`)).send({
       playerIds,
+      ...extra,
     });
   }
 
@@ -92,6 +97,7 @@ describe("P 첫 화면의 공개 랭킹", () => {
     key: string,
     playerId: string,
     score: number,
+    metadata: unknown = { secret: "x" },
   ): Promise<void> {
     sequence += 1;
     await server
@@ -101,7 +107,7 @@ describe("P 첫 화면의 공개 랭킹", () => {
         playerId,
         score,
         requestId: `req-${String(sequence)}`,
-        metadata: { secret: "x" },
+        metadata,
       })
       .expect(201);
   }
@@ -114,6 +120,7 @@ describe("P 첫 화면의 공개 랭킹", () => {
     await publish(reactionId, "full").expect(200, {
       gameId: reactionId,
       playerIds: "full",
+      nameKey: null,
     });
     await submit(reactionKey, "quickfox", 210);
     await submit(reactionKey, "noodle.k", 190);
@@ -278,6 +285,78 @@ describe("P 첫 화면의 공개 랭킹", () => {
       { rank: 3, playerId: "***", score: 10_000 },
       { rank: 4, playerId: "ab***", score: 9_000 },
     ]);
+  });
+
+  it("P9 표시 이름을 metadata의 키에서 읽고 가림은 그 이름에 적용한다", async () => {
+    const uuid = (n: number) =>
+      `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+    await submit(pizzaKey, uuid(1), 12_480, {
+      nickname: "dough-master",
+      device: "secret-device",
+    });
+    await submit(pizzaKey, uuid(2), 11_905, { nickname: "ab" });
+    await submit(pizzaKey, uuid(3), 10_760, { nickname: 42 });
+    await submit(pizzaKey, uuid(4), 9_840, { level: 3 });
+    await submit(pizzaKey, uuid(5), 9_215, { nickname: "" });
+
+    await publish(pizzaId, "masked", { nameKey: "nickname" }).expect(200, {
+      gameId: pizzaId,
+      playerIds: "masked",
+      nameKey: "nickname",
+    });
+    const masked = await read(pizzaId).expect(200);
+    // 표시 이름이 없거나 문자열이 아니면 playerId로 대신하지 않고 고정 문구를 쓴다
+    expect((masked.body as { rankings: unknown }).rankings).toEqual([
+      { rank: 1, playerId: "do***", score: 12_480 },
+      { rank: 2, playerId: "a***", score: 11_905 },
+      { rank: 3, playerId: "이름 없음", score: 10_760 },
+      { rank: 4, playerId: "이름 없음", score: 9_840 },
+      { rank: 5, playerId: "이름 없음", score: 9_215 },
+    ]);
+    // metadata의 다른 값과 playerId 원문은 응답 어디에도 없다
+    const text = JSON.stringify(masked.body);
+    expect(text).not.toContain("secret-device");
+    expect(text).not.toContain("00000000-0000");
+    expect(text).not.toContain("metadata");
+
+    await publish(pizzaId, "full", { nameKey: "nickname" }).expect(200);
+    const full = await read(pizzaId).expect(200);
+    expect(
+      (full.body as { rankings: { playerId: string }[] }).rankings.map(
+        (entry) => entry.playerId,
+      ),
+    ).toEqual(["dough-master", "ab", "이름 없음", "이름 없음", "이름 없음"]);
+
+    // nameKey를 빼면 다시 playerId를 표시 이름으로 쓴다
+    await publish(pizzaId, "masked").expect(200, {
+      gameId: pizzaId,
+      playerIds: "masked",
+      nameKey: null,
+    });
+    const byId = await read(pizzaId).expect(200);
+    expect(
+      (byId.body as { rankings: { playerId: string }[] }).rankings[0]?.playerId,
+    ).toBe("00***");
+  });
+
+  it("P9 nameKey는 영문·숫자·밑줄 1~64자이거나 null이고, 그 밖은 400이다", async () => {
+    for (const nameKey of [
+      "",
+      "nick name",
+      "a.b",
+      "x".repeat(65),
+      1,
+      true,
+      ["nickname"],
+    ]) {
+      await publish(pizzaId, "masked", { nameKey }).expect(400);
+    }
+    await publish(pizzaId, "masked", { nameKey: null }).expect(200, {
+      gameId: pizzaId,
+      playerIds: "masked",
+      nameKey: null,
+    });
+    await publish(pizzaId, "full", { nameKey: "nick_Name1" }).expect(200);
   });
 
   it("P5 공개 설정 API는 관리자 토큰이 있어야 하고 값과 게임을 검증한다", async () => {
