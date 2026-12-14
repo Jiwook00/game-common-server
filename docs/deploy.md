@@ -94,7 +94,45 @@ nc -vz -w 3 game-server.dwook.co 6379
 
 HTTPS가 실패하면 먼저 DNS 응답과 보안 그룹의 80·443을 확인한 뒤, EC2에서 `sudo docker compose -p gcs-prod -f compose.prod.yaml logs --tail=100 caddy server`를 실행해 인증서와 서버 상태를 확인한다.
 
-## 6. 중지하거나 비용 정리하기
+## 6. 첫 화면과 반응 속도 게임 열기
+
+`/`(첫 화면)와 `/play/`(반응 속도 게임)는 Caddy가 저장소의 `web/`과 `examples/sample-game/`을 읽기 전용으로 붙여 내보낸다. 5단계로 서버를 띄웠다면 두 주소는 이미 열려 있다. 남은 것은 반응 속도 게임을 등록해 `/play/`의 설정 파일을 만들고, 첫 화면에 보일 두 게임의 공개를 켜는 일이다([결정 013](decisions/013-첫-화면과-공개-랭킹.md)). EC2의 저장소 디렉터리에서 실행한다.
+
+반응 속도 게임을 등록하고, 응답의 게임 키로 `examples/sample-game/config.js`를 만든다. 키는 화면에 출력하지 않는다. 이 파일은 브라우저가 받아 가는 설정이라 커밋하지 않고(`.gitignore`) 서버에만 둔다. 같은 출처에서 점수를 보내므로 허용 출처에 데모 주소를 넣는다. 이미 `config.js`가 있으면 파일 생성을 거절한다.
+
+```sh
+(set -euC; admin_token=$(sed -n 's/^ADMIN_TOKEN=//p' .env)
+response=$(curl -fsS -X POST https://game-server.dwook.co/admin/games \
+  -H "Authorization: Bearer $admin_token" -H 'Content-Type: application/json' \
+  -d '{"id":"reaction","name":"반응 속도 게임","scoreOrder":"asc","maxScore":10000,"allowedOrigins":["https://game-server.dwook.co"]}')
+game_key=$(printf '%s' "$response" | python3 -c 'import json, sys; print(json.load(sys.stdin)["gameKey"])')
+printf 'export default {\n  baseUrl: "https://game-server.dwook.co",\n  gameKey: "%s",\n};\n' "$game_key" \
+  > examples/sample-game/config.js)
+```
+
+키를 잃었다면 `POST /admin/games/reaction/key`로 새로 받아 같은 방식으로 `config.js`를 다시 만든다. 이전 키는 바로 401이 된다.
+
+첫 화면에 보일 두 게임의 공개를 켠다. 반응 속도 게임은 이 페이지에서 직접 하는 게임이라 닉네임을 그대로(`full`), 피자 게임은 유저가 이 페이지에 이름이 나오는 데 동의한 적이 없으므로 앞 2글자만(`masked`) 보여 준다. 끄려면 같은 주소에 `DELETE`를 보낸다.
+
+```sh
+(set -eu; admin_token=$(sed -n 's/^ADMIN_TOKEN=//p' .env)
+for setting in reaction:full bogle-4th-pizza:masked; do
+  curl -fsS -X PUT "https://game-server.dwook.co/admin/games/${setting%%:*}/public-rankings" \
+    -H "Authorization: Bearer $admin_token" -H 'Content-Type: application/json' \
+    -d "{\"playerIds\":\"${setting##*:}\"}"; echo
+done)
+```
+
+내 컴퓨터에서 확인한다. 첫 화면과 `/play/`는 200이고, 공개 경로는 두 게임 모두 200과 `Cache-Control: public, max-age=5`다. 브라우저로 `/play/`에서 한 판 하면 12초 안에 첫 화면의 반응 속도 게임 랭킹에 그 줄이 칠해져 나타난다.
+
+```sh
+curl -fsS -o /dev/null -w '%{http_code} /\n' https://game-server.dwook.co/
+curl -fsS -o /dev/null -w '%{http_code} /play/\n' https://game-server.dwook.co/play/
+curl -fsS -D - -o /dev/null https://game-server.dwook.co/public/games/reaction/rankings | grep -i '^cache-control'
+curl -fsS https://game-server.dwook.co/public/games/bogle-4th-pizza/rankings
+```
+
+## 7. 중지하거나 비용 정리하기
 
 - **앱만 중지**하려면 `sudo docker compose -p gcs-prod -f compose.prod.yaml down`을 실행한다. 데이터와 인증서 볼륨은 남고, EC2 비용도 계속 청구된다. 같은 디렉터리에서 5단계의 명령으로 앱을 다시 띄울 수 있다.
 - **잠시 쉬려면** EC2 콘솔에서 **인스턴스 상태 → 인스턴스 중지**를 누른다. 중지 중에는 컴퓨팅 요금이 멈추고 EBS 요금은 계속 발생한다. 다시 시작하면 퍼블릭 IPv4를 확인해 바뀐 경우 Cloudflare의 A 레코드를 갱신한다. [EC2 중지와 시작](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/Stop_Start.html)

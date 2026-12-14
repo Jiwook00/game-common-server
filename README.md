@@ -2,7 +2,7 @@
 
 여러 게임이 함께 쓰는 공통 게임 서버다. 게임마다 랭킹 서버를 새로 만들지 않도록, 새 게임은 서버 코드를 고치지 않고 "등록 → 키 발급 → 몇 줄 연결"로 랭킹을 붙인다.
 
-- 데모: [https://game-server.dwook.co](https://game-server.dwook.co)
+- 데모: [https://game-server.dwook.co](https://game-server.dwook.co) — 이 서버를 같이 쓰는 두 게임(반응 속도 게임, 피자 게임)의 랭킹 Top 5가 실시간으로 나란히 뜨고, [`/play`](https://game-server.dwook.co/play/)에서 반응 속도 게임을 바로 해 볼 수 있다. 첫 화면은 동의한 게임만 키 없이 읽는 공개 경로를 쓰며, 게임을 붙이는 방식과는 별개다([결정 013](docs/decisions/013-첫-화면과-공개-랭킹.md))
 - 스택: NestJS(TypeScript) · PostgreSQL · Redis · Docker Compose. 원본은 PostgreSQL이고, Redis는 빨라야 하는 곳(랭킹, 키 확인 캐시)에만 쓰며 비어도 PostgreSQL로 다시 채운다
 - 계획과 진행: [에픽 #1](https://github.com/Jiwook00/game-common-server/issues/1)
 
@@ -22,7 +22,7 @@ curl -fsS https://game-server.dwook.co/health
 
 ## 서버 구성
 
-EC2 한 대 안에서 Caddy·서버·PostgreSQL·Redis가 Docker Compose로 돈다. 바깥에는 Caddy의 80·443만 연다. API는 443(HTTPS)으로 받고, 80은 인증서 발급 확인과 HTTPS로 넘기는 리다이렉트에만 쓴다. SSH(22)는 관리자 IP에만 연다([배포 절차](docs/deploy.md)). PostgreSQL·Redis 포트는 바깥에 게시하지 않는다.
+EC2 한 대 안에서 Caddy·서버·PostgreSQL·Redis가 Docker Compose로 돈다. 바깥에는 Caddy의 80·443만 연다. Caddy는 첫 화면(`/`)과 반응 속도 게임(`/play/`)의 정적 파일을 직접 내고, 나머지 요청은 서버로 넘긴다. API는 443(HTTPS)으로 받고, 80은 인증서 발급 확인과 HTTPS로 넘기는 리다이렉트에만 쓴다. SSH(22)는 관리자 IP에만 연다([배포 절차](docs/deploy.md)). PostgreSQL·Redis 포트는 바깥에 게시하지 않는다.
 
 ```mermaid
 flowchart LR
@@ -81,7 +81,7 @@ sequenceDiagram
 
 ## 새 게임 붙이기
 
-새 게임은 서버 코드를 고치지 않고 "등록 → 키 → 클라이언트 파일 하나"로 붙인다. [`examples/sample-game`](examples/sample-game)(반응 속도, 낮을수록 1등인 `asc` 게임)이 그 예이고, 순서는 [`docs/connect-a-game.md`](docs/connect-a-game.md)에 있다.
+새 게임은 서버 코드를 고치지 않고 "등록 → 키 → 클라이언트 파일 하나"로 붙인다. [`examples/sample-game`](examples/sample-game)(반응 속도 게임, 낮을수록 1등인 `asc` 게임)이 그 예이고, 순서는 [`docs/connect-a-game.md`](docs/connect-a-game.md)에 있다.
 
 ```mermaid
 flowchart LR
@@ -90,7 +90,7 @@ flowchart LR
     C --> D["4. 첫 점수가 랭킹에 뜬다"]
 ```
 
-![샘플 게임: 반응 속도](docs/images/sample-game-1280.png)
+![샘플 게임: 반응 속도 게임](docs/images/sample-game-1280.png)
 
 **등록부터 첫 점수가 랭킹에 뜨기까지 24초.** 서버가 떠 있는 상태에서 문서의 1~3단계 명령(등록, `config.js` 만들기, 정적 서버 실행)을 이어 실행하고 샘플 게임 3라운드를 눌러 평균 점수가 랭킹에 나타날 때까지다(2026-12-13, 로컬 Docker Compose, 서버를 처음 빌드해 띄우는 데는 14초가 따로 든다). 명령은 한 번에 이어 실행했으므로 사람이 복사·붙여넣는 시간은 빠져 있다. 이 작업([#19](https://github.com/Jiwook00/game-common-server/pull/19))의 `src/` 변경은 0줄이다.
 
@@ -103,7 +103,7 @@ flowchart LR
 | 1. 합격 기준 먼저             | 만들기 전에 "무엇이 통과해야 하는가"를 [`docs/acceptance.md`](docs/acceptance.md)에 ID로 적는다                                                                       | 영역 A~H, 항목 60여 개. 테스트 이름에 ID가 붙는다                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | 2. 실패하는 테스트 먼저       | 테스트를 쓰고 실패하는 것을 본 뒤 구현한다. 모의 객체 없이 실제 PostgreSQL·Redis에 붙는다                                                                             | [#13](https://github.com/Jiwook00/game-common-server/pull/13): `/health` 테스트가 대상이 없어 실패하는 것을 확인했고, 구현 뒤 일부러 망가뜨려 보니 H2~H4가 잡아냈다                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | 3. 작은 PR로 나눠 병합        | 이슈를 작은 PR(400줄 안팎)로 나누고 병합 커밋으로 병합한다. 병합은 사람이 맡긴 코디네이터 에이전트가 사람 계정으로 한다. CI(`check`, `compose`)가 필수다              | #13~#29(PR 14개, 모두 병합 커밋). 보통 이슈 하나에 PR 하나이고, 이슈 #22는 [#23](https://github.com/Jiwook00/game-common-server/pull/23)·[#24](https://github.com/Jiwook00/game-common-server/pull/24)·[#28](https://github.com/Jiwook00/game-common-server/pull/28) 세 PR로, 반대로 [#29](https://github.com/Jiwook00/game-common-server/pull/29) 하나가 #9·#10·#26을 닫았다                                                                                                                                                                                                                                                                                                                        |
-| 4. 결정 기록                  | 설계 선택은 [`docs/decisions/`](docs/decisions/README.md)에 대안과 트레이드오프를 적는다                                                                              | 12개. 예: 대기열을 구현해 쟀지만 나빠서 넣지 않은 이유([011](docs/decisions/011-재구성-공유와-제출-대기열.md))                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| 4. 결정 기록                  | 설계 선택은 [`docs/decisions/`](docs/decisions/README.md)에 대안과 트레이드오프를 적는다                                                                              | 13개. 예: 대기열을 구현해 쟀지만 나빠서 넣지 않은 이유([011](docs/decisions/011-재구성-공유와-제출-대기열.md))                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | 5. PR마다 작업 모델 표기      | 계획·결정과 구현을 어떤 모델이 했는지 PR 본문에 남긴다. Claude와 Codex 워커가 이슈를 나눠 맡는다                                                                      | Redis 랭킹 [#16](https://github.com/Jiwook00/game-common-server/pull/16)은 Codex, 샘플 게임 [#19](https://github.com/Jiwook00/game-common-server/pull/19)과 따라잡기 [#24](https://github.com/Jiwook00/game-common-server/pull/24)는 Claude                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | 6. 병합 전 다른 에이전트 리뷰 | PR을 쓴 에이전트가 아닌 다른 에이전트(Codex)가 GitHub 리뷰를 남기고(첫 줄 `**Codex 리뷰**`), 작성자가 줄마다 고친 커밋이나 고치지 않은 이유를 답글로 남긴 뒤 병합한다 | [#27](https://github.com/Jiwook00/game-common-server/pull/27)·[#28](https://github.com/Jiwook00/game-common-server/pull/28)·[#29](https://github.com/Jiwook00/game-common-server/pull/29)의 리뷰와 답글. 이미 병합된 PR에 남긴 리뷰 중 당시 `main`에 남아 고쳐야 할 항목은 후속 이슈 [#26](https://github.com/Jiwook00/game-common-server/issues/26)에 모아 [#27](https://github.com/Jiwook00/game-common-server/pull/27)·[#28](https://github.com/Jiwook00/game-common-server/pull/28)·[#29](https://github.com/Jiwook00/game-common-server/pull/29)에서 처리했다. 고치지 않은 항목은 사유를 답글로 남겼다([#27 예](https://github.com/Jiwook00/game-common-server/pull/27#discussion_r4904797958)) |
 
@@ -155,7 +155,7 @@ npm run loadtest   # 부하 테스트: 한 게임에 초당 N건을 단계별로
 
 ## 다시 배포하기
 
-[처음 배포](docs/deploy.md)를 마쳤다면 EC2에 SSH로 접속해 저장소 디렉터리에서 `git switch main && git pull --ff-only`를 실행한다. 이어 `sudo docker compose -p gcs-prod -f compose.prod.yaml up --build -d --wait`로 갱신한다. 새 서버 컨테이너는 시작할 때 마이그레이션을 적용한다. 마지막으로 내 컴퓨터에서 `curl -fsS https://game-server.dwook.co/health`를 실행해 `status: "ok"`가 돌아오는지 확인한다.
+[처음 배포](docs/deploy.md)를 마쳤다면 EC2에 SSH로 접속해 저장소 디렉터리에서 `git switch main && git pull --ff-only`를 실행한다. 이어 `sudo docker compose -p gcs-prod -f compose.prod.yaml up --build -d --wait`로 갱신한다. 새 서버 컨테이너는 시작할 때 마이그레이션을 적용한다. 첫 화면과 `/play/`는 저장소 폴더를 그대로 내보내므로 `git pull`로 바뀌고, 배포 때 만든 `examples/sample-game/config.js`는 커밋하지 않는 파일이라 그대로 남는다. 마지막으로 내 컴퓨터에서 `curl -fsS https://game-server.dwook.co/health`를 실행해 `status: "ok"`가 돌아오는지 확인한다.
 
 외부 API는 443으로 접속한다. Caddy의 80은 인증서 검증과 HTTPS 리다이렉트에 쓰인다. 서버·PostgreSQL·Redis는 Compose 네트워크에서 통신한다.
 
@@ -165,7 +165,7 @@ npm run loadtest   # 부하 테스트: 한 게임에 초당 N건을 단계별로
 | -------------------------------------------------- | ---------------------------------------------------------------- |
 | [`docs/architecture.md`](docs/architecture.md)     | 설계: 지금 구조와 이유, 데이터 구조, 커질 때의 구조, 알려진 한계 |
 | [`docs/acceptance.md`](docs/acceptance.md)         | 합격 기준. 테스트 이름에 붙은 ID가 여기를 가리킨다               |
-| [`docs/decisions/`](docs/decisions/README.md)      | 결정 기록 12개(ORM, 테스트 방식, Redis 랭킹, 과부하 응답 등)     |
+| [`docs/decisions/`](docs/decisions/README.md)      | 결정 기록 13개(ORM, 테스트 방식, Redis 랭킹, 과부하 응답 등)     |
 | [`docs/load-test.md`](docs/load-test.md)           | 부하 테스트와 정합성 검증 리포트(로컬 측정)                      |
 | [`docs/connect-a-game.md`](docs/connect-a-game.md) | 새 게임을 붙이는 순서(등록 → 키 → 클라이언트 → 첫 점수)          |
 | [`docs/scores.md`](docs/scores.md)                 | 점수 제출과 랭킹 API, 처리 흐름                                  |
