@@ -33,7 +33,9 @@
 
 데모 주소 첫 화면은 게임 키 없이 `GET /public/games/:gameId/rankings`로 랭킹을 읽는다([결정 013](decisions/013-첫-화면과-공개-랭킹.md)). 게임은 기본으로 공개되지 않고, 관리자가 켠 게임만 답한다. 게임을 붙이는 데는 필요 없다.
 
-`PUT /admin/games/:gameId/public-rankings`에 `{"playerIds":"masked"}`처럼 닉네임 표시 방식을 보내면 켜진다. `full`은 닉네임을 그대로, `masked`는 앞 2글자 뒤에 `***`를 붙여 보여 준다(2자는 `a***`, 1자는 `***`로 적어도 한 글자는 가린다). 같은 요청으로 방식을 바꾸고, `DELETE`로 끈다. 다음 요청부터 적용한다. 없는 게임은 404, 잘못된 값은 400이다.
+`PUT /admin/games/:gameId/public-rankings`에 `{"playerIds":"masked"}`처럼 닉네임 표시 방식을 보내면 켜진다. `full`은 닉네임을 그대로, `masked`는 앞 2글자 뒤에 `***`를 붙여 보여 준다(2자는 `a***`, 1자는 `***`로 적어도 한 글자는 가린다). 같은 요청으로 방식을 바꾸고, `DELETE`로 끈다.
+
+표시 이름은 기본으로 `playerId`다. `playerId`가 UUID처럼 사람이 읽을 이름이 아닌 게임은 `{"playerIds":"masked","nameKey":"nickname"}`처럼 `nameKey`에 기록 `metadata`의 키 이름(영문·숫자·밑줄 1~64자)을 준다. 공개 응답의 `playerId` 칸에는 그 플레이어 최고 기록의 `metadata.nickname`을 읽어 `full`/`masked`를 적용한 값이 들어간다. 값이 없거나 빈 문자열이거나 문자열이 아니면 `playerId`로 대신하지 않고 `"이름 없음"`을 준다. `metadata`의 다른 값과 `playerId` 원문은 내보내지 않는다. `nameKey`를 빼거나 `null`로 보내면 다시 `playerId`를 쓴다. 응답은 `{"gameId":"…","playerIds":"masked","nameKey":"nickname"}`다. 다음 요청부터 적용한다. 없는 게임은 404, 잘못된 값은 400이다.
 
 공개 경로는 `limit` 1~10(기본 5)을 받고 `Cache-Control: no-cache`와 ETag로 답한다. 캐시는 저장해도 매번 서버에 다시 확인하므로, 공개를 끄거나 표시 방식을 바꾸면 다음 요청부터 적용된다. 메타데이터는 주지 않는다. 공개하지 않은 게임과 없는 게임은 같은 404다.
 

@@ -124,15 +124,16 @@ printf 'export default {\n  baseUrl: "https://game-server.dwook.co",\n  gameKey:
 mv "$config.tmp" "$config")
 ```
 
-첫 화면에 보일 두 게임의 공개를 켠다. 반응 속도 게임은 이 페이지에서 직접 하는 게임이라 닉네임을 그대로(`full`), 피자 게임은 유저가 이 페이지에 이름이 나오는 데 동의한 적이 없으므로 앞 2글자만(`masked`, 2자 이하 이름은 더 가린다) 보여 준다. 끄려면 같은 주소에 `DELETE`를 보낸다.
+첫 화면에 보일 두 게임의 공개를 켠다. 반응 속도 게임은 이 페이지에서 직접 하는 게임이라 닉네임을 그대로(`full`), 피자 게임은 유저가 이 페이지에 이름이 나오는 데 동의한 적이 없으므로 앞 2글자만(`masked`, 2자 이하 이름은 더 가린다) 보여 준다. 피자 게임의 `playerId`는 UUID이고 화면에 보이는 이름은 기록의 `metadata.nickname`이므로 `nameKey`를 `nickname`으로 둔다. 닉네임이 없는 기록은 "이름 없음"으로 보인다. 반응 속도 게임은 `playerId`가 곧 이름이라 `nameKey`를 두지 않는다. 끄려면 같은 주소에 `DELETE`를 보낸다.
 
 ```sh
 (set -eu; admin_token=$(sed -n 's/^ADMIN_TOKEN=//p' .env)
-for setting in reaction:full bogle-4th-pizza:masked; do
-  curl -fsS -X PUT "https://game-server.dwook.co/admin/games/${setting%%:*}/public-rankings" \
-    -H "Authorization: Bearer $admin_token" -H 'Content-Type: application/json' \
-    -d "{\"playerIds\":\"${setting##*:}\"}"; echo
-done)
+put() {
+  curl -fsS -X PUT "https://game-server.dwook.co/admin/games/$1/public-rankings" \
+    -H "Authorization: Bearer $admin_token" -H 'Content-Type: application/json' -d "$2"; echo
+}
+put reaction '{"playerIds":"full"}'
+put bogle-4th-pizza '{"playerIds":"masked","nameKey":"nickname"}')
 ```
 
 내 컴퓨터에서 확인한다. 첫 화면과 `/play/`는 200이고, 공개 경로는 두 게임 모두 200과 `Cache-Control: no-cache`다. `/play/config.example.js`는 404다. 브라우저로 `/play/`에서 한 판 하면 12초 안에 첫 화면의 반응 속도 게임 랭킹에 그 줄이 칠해져 나타난다.
