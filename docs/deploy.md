@@ -98,21 +98,33 @@ HTTPS가 실패하면 먼저 DNS 응답과 보안 그룹의 80·443을 확인한
 
 `/`(첫 화면)와 `/play/`(반응 속도 게임)는 Caddy가 저장소의 `web/`과 `examples/sample-game/`을 읽기 전용으로 붙여 내보낸다. 5단계로 서버를 띄웠다면 두 주소는 이미 열려 있다. 남은 것은 반응 속도 게임을 등록해 `/play/`의 설정 파일을 만들고, 첫 화면에 보일 두 게임의 공개를 켜는 일이다([결정 013](decisions/013-첫-화면과-공개-랭킹.md)). EC2의 저장소 디렉터리에서 실행한다.
 
-반응 속도 게임을 등록하고, 응답의 게임 키로 `examples/sample-game/config.js`를 만든다. 키는 화면에 출력하지 않는다. 이 파일은 브라우저가 받아 가는 설정이라 커밋하지 않고(`.gitignore`) 서버에만 둔다. 같은 출처에서 점수를 보내므로 허용 출처에 데모 주소를 넣는다. 이미 `config.js`가 있으면 파일 생성을 거절한다.
+반응 속도 게임을 등록하고, 응답의 게임 키로 `examples/sample-game/config.js`를 만든다. 키는 화면에 출력하지 않는다. 이 파일은 브라우저가 받아 가는 설정이라 커밋하지 않고(`.gitignore`) 서버에만 둔다. 같은 출처에서 점수를 보내므로 허용 출처에 데모 주소를 넣는다. 등록하기 전에 `config.js`가 이미 있는지 먼저 보고, 있으면 등록하지 않고 멈춘다. 파일은 임시 파일에 쓴 뒤 옮겨, 중간에 실패해도 반쯤 쓴 `config.js`가 남지 않는다.
 
 ```sh
-(set -euC; admin_token=$(sed -n 's/^ADMIN_TOKEN=//p' .env)
+(set -eu; config=examples/sample-game/config.js
+if [ -e "$config" ]; then echo "$config 가 이미 있다. 아래 복구 명령을 쓴다" >&2; exit 1; fi
+admin_token=$(sed -n 's/^ADMIN_TOKEN=//p' .env)
 response=$(curl -fsS -X POST https://game-server.dwook.co/admin/games \
   -H "Authorization: Bearer $admin_token" -H 'Content-Type: application/json' \
   -d '{"id":"reaction","name":"반응 속도 게임","scoreOrder":"asc","maxScore":10000,"allowedOrigins":["https://game-server.dwook.co"]}')
 game_key=$(printf '%s' "$response" | python3 -c 'import json, sys; print(json.load(sys.stdin)["gameKey"])')
-printf 'export default {\n  baseUrl: "https://game-server.dwook.co",\n  gameKey: "%s",\n};\n' "$game_key" \
-  > examples/sample-game/config.js)
+printf 'export default {\n  baseUrl: "https://game-server.dwook.co",\n  gameKey: "%s",\n};\n' "$game_key" > "$config.tmp"
+mv "$config.tmp" "$config")
 ```
 
-키를 잃었다면 `POST /admin/games/reaction/key`로 새로 받아 같은 방식으로 `config.js`를 다시 만든다. 이전 키는 바로 401이 된다.
+**복구.** 등록은 됐는데 `config.js`를 만들지 못했거나(같은 명령을 다시 돌리면 409), 키를 잃었거나, 파일이 이미 있어 멈췄다면 키를 재발급해 `config.js`를 새로 만든다. 이전 키는 바로 401이 된다.
 
-첫 화면에 보일 두 게임의 공개를 켠다. 반응 속도 게임은 이 페이지에서 직접 하는 게임이라 닉네임을 그대로(`full`), 피자 게임은 유저가 이 페이지에 이름이 나오는 데 동의한 적이 없으므로 앞 2글자만(`masked`) 보여 준다. 끄려면 같은 주소에 `DELETE`를 보낸다.
+```sh
+(set -eu; config=examples/sample-game/config.js
+admin_token=$(sed -n 's/^ADMIN_TOKEN=//p' .env)
+response=$(curl -fsS -X POST https://game-server.dwook.co/admin/games/reaction/key \
+  -H "Authorization: Bearer $admin_token")
+game_key=$(printf '%s' "$response" | python3 -c 'import json, sys; print(json.load(sys.stdin)["gameKey"])')
+printf 'export default {\n  baseUrl: "https://game-server.dwook.co",\n  gameKey: "%s",\n};\n' "$game_key" > "$config.tmp"
+mv "$config.tmp" "$config")
+```
+
+첫 화면에 보일 두 게임의 공개를 켠다. 반응 속도 게임은 이 페이지에서 직접 하는 게임이라 닉네임을 그대로(`full`), 피자 게임은 유저가 이 페이지에 이름이 나오는 데 동의한 적이 없으므로 앞 2글자만(`masked`, 2자 이하 이름은 더 가린다) 보여 준다. 끄려면 같은 주소에 `DELETE`를 보낸다.
 
 ```sh
 (set -eu; admin_token=$(sed -n 's/^ADMIN_TOKEN=//p' .env)
@@ -123,12 +135,13 @@ for setting in reaction:full bogle-4th-pizza:masked; do
 done)
 ```
 
-내 컴퓨터에서 확인한다. 첫 화면과 `/play/`는 200이고, 공개 경로는 두 게임 모두 200과 `Cache-Control: public, max-age=5`다. 브라우저로 `/play/`에서 한 판 하면 12초 안에 첫 화면의 반응 속도 게임 랭킹에 그 줄이 칠해져 나타난다.
+내 컴퓨터에서 확인한다. 첫 화면과 `/play/`는 200이고, 공개 경로는 두 게임 모두 200과 `Cache-Control: no-cache`다. `/play/config.example.js`는 404다. 브라우저로 `/play/`에서 한 판 하면 12초 안에 첫 화면의 반응 속도 게임 랭킹에 그 줄이 칠해져 나타난다.
 
 ```sh
 curl -fsS -o /dev/null -w '%{http_code} /\n' https://game-server.dwook.co/
 curl -fsS -o /dev/null -w '%{http_code} /play/\n' https://game-server.dwook.co/play/
 curl -fsS -D - -o /dev/null https://game-server.dwook.co/public/games/reaction/rankings | grep -i '^cache-control'
+curl -sS -o /dev/null -w '%{http_code} /play/config.example.js\n' https://game-server.dwook.co/play/config.example.js
 curl -fsS https://game-server.dwook.co/public/games/bogle-4th-pizza/rankings
 ```
 
