@@ -2,14 +2,16 @@
 
 관리자 API를 사용하려면 `openssl rand -hex 32`로 토큰을 만들어 `ADMIN_TOKEN`에 설정한다. Docker Compose는 셸 또는 로컬 `.env`에서 값을 받는다. 값을 비워 두면 관리자 API는 401을 반환한다.
 
-| 요청                                         | 인증                                  | 성공 응답                    |
-| -------------------------------------------- | ------------------------------------- | ---------------------------- |
-| `POST /admin/games`                          | `Authorization: Bearer <관리자 토큰>` | 201과 게임 설정 및 `gameKey` |
-| `GET /admin/games`                           | `Authorization: Bearer <관리자 토큰>` | 200과 게임 설정 목록         |
-| `PATCH /admin/games/:gameId/allowed-origins` | `Authorization: Bearer <관리자 토큰>` | 200과 수정된 게임 설정       |
-| `POST /admin/games/:gameId/key`              | `Authorization: Bearer <관리자 토큰>` | 201과 새 `gameKey`           |
-| `DELETE /admin/games/:gameId/key`            | `Authorization: Bearer <관리자 토큰>` | 204                          |
-| `GET /games/:gameId`                         | `X-Game-Key: <게임 키>`               | 200과 인증된 게임의 설정     |
+| 요청                                          | 인증                                  | 성공 응답                    |
+| --------------------------------------------- | ------------------------------------- | ---------------------------- |
+| `POST /admin/games`                           | `Authorization: Bearer <관리자 토큰>` | 201과 게임 설정 및 `gameKey` |
+| `GET /admin/games`                            | `Authorization: Bearer <관리자 토큰>` | 200과 게임 설정 목록         |
+| `PATCH /admin/games/:gameId/allowed-origins`  | `Authorization: Bearer <관리자 토큰>` | 200과 수정된 게임 설정       |
+| `POST /admin/games/:gameId/key`               | `Authorization: Bearer <관리자 토큰>` | 201과 새 `gameKey`           |
+| `DELETE /admin/games/:gameId/key`             | `Authorization: Bearer <관리자 토큰>` | 204                          |
+| `GET /games/:gameId`                          | `X-Game-Key: <게임 키>`               | 200과 인증된 게임의 설정     |
+| `PUT /admin/games/:gameId/public-rankings`    | `Authorization: Bearer <관리자 토큰>` | 200과 공개 설정              |
+| `DELETE /admin/games/:gameId/public-rankings` | `Authorization: Bearer <관리자 토큰>` | 204                          |
 
 게임 등록은 다음 JSON을 받는다. `id`는 1~64자의 영문 소문자와 숫자를 쓰고 단어 사이에 하이픈을 넣을 수 있다. 이미 등록된 `id`는 409를 반환한다. `name`은 앞뒤 공백을 제거한 뒤 1~100자다. `scoreOrder`가 `asc`이면 낮은 점수가, `desc`이면 높은 점수가 앞선다. `maxScore`는 허용하는 점수의 상한이며 0~2,147,483,647 사이의 정수다. 잘못된 등록 값은 400을 반환한다.
 
@@ -26,6 +28,22 @@
 `allowedOrigins`는 `http` 또는 `https` 스킴과 호스트, 필요한 경우 포트까지 포함한 출처 배열이다. 경로와 끝의 `/`, 쿼리, 프래그먼트, 사용자 정보, 와일드카드는 400으로 거절한다. 호스트 대소문자와 기본 포트는 브라우저가 보내는 출처 표기로 정리하고, 같은 출처는 한 번 저장한다. 등록 때 생략하면 빈 배열을 저장한다. 이전에 등록한 게임도 마이그레이션 후 빈 배열에서 시작한다.
 
 출처를 바꾸려면 `PATCH /admin/games/:gameId/allowed-origins`에 `{"allowedOrigins":["https://pizza.example"]}`처럼 전체 목록을 보낸다. 기존 목록을 교체하며 같은 게임 키로 시작하는 다음 요청부터 적용한다. 로컬에서 브라우저 게임을 열 때도 실제 개발 서버 출처를 목록에 넣는다. 빈 배열은 `Origin`을 보낸 모든 점수 제출과 랭킹 조회를 거절한다.
+
+## 첫 화면의 공개 랭킹
+
+데모 주소 첫 화면은 게임 키 없이 `GET /public/games/:gameId/rankings`로 랭킹을 읽는다([결정 013](decisions/013-첫-화면과-공개-랭킹.md)). 게임은 기본으로 공개되지 않고, 관리자가 켠 게임만 답한다. 게임을 붙이는 데는 필요 없다.
+
+`PUT /admin/games/:gameId/public-rankings`에 `{"playerIds":"masked"}`처럼 닉네임 표시 방식을 보내면 켜진다. `full`은 닉네임을 그대로, `masked`는 앞 2글자 뒤에 `***`를 붙여 보여 준다. 같은 요청으로 방식을 바꾸고, `DELETE`로 끈다. 다음 요청부터 적용한다. 없는 게임은 404, 잘못된 값은 400이다.
+
+공개 경로는 `limit` 1~10(기본 5)을 받고 `Cache-Control: public, max-age=5`로 답한다. 메타데이터는 주지 않는다. 공개하지 않은 게임과 없는 게임은 같은 404다.
+
+```json
+{
+  "game": { "id": "pizza", "name": "피자 게임", "scoreOrder": "desc" },
+  "rankings": [{ "rank": 1, "playerId": "cr***", "score": 12480 }],
+  "lastRecordAt": "2026-12-14T04:52:19.806Z"
+}
+```
 
 ```mermaid
 sequenceDiagram
