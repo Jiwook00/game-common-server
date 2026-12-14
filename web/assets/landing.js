@@ -1,11 +1,14 @@
 // 첫 화면: 두 게임의 공개 랭킹과 서버 상태를 읽는다. 게임 키는 쓰지 않는다(결정 기록 013).
 // 페이지가 보일 때만 12초마다 다시 읽고, 새로 올라온 줄은 잠깐 칠한다.
 
+import { freshRows } from "./fresh-rows.js";
 import { formatAgo } from "./time-ago.js";
 
 const POLL_MS = 12_000;
 const LIMIT = 5;
 const FRESH_MS = 2400;
+/** 요청 하나가 이보다 오래 걸리면 실패로 보고 다음 차례에 다시 읽는다 */
+const TIMEOUT_MS = 8000;
 
 /**
  * @typedef {{ rank: number, playerId: string, score: number }} Entry
@@ -18,7 +21,7 @@ const FRESH_MS = 2400;
  * @property {string} unit
  * @property {HTMLOListElement} list
  * @property {HTMLElement} tick
- * @property {Map<string, number> | undefined} seen 지난번에 본 닉네임 → 점수. 처음 읽기 전에는 없다
+ * @property {Entry[] | undefined} seen 지난번에 받은 랭킹. 처음 읽기 전에는 없다
  * @property {string | null} lastRecordAt
  * @property {"loading" | "ok" | "closed" | "error"} state
  * @property {boolean} stale 마지막 읽기가 실패해 지난 랭킹을 보여 주는 중
@@ -51,12 +54,29 @@ const healthText = document.getElementById("health-text");
 let lastPoll = 0;
 /** @type {ReturnType<typeof setTimeout> | undefined} */
 let timer;
+/** 진행 중인 폴링. 탭을 다시 열어도 겹쳐 시작하지 않는다 */
+let polling = false;
 
 async function poll() {
+  if (polling) return;
+  polling = true;
   clearTimeout(timer);
   lastPoll = Date.now();
-  await Promise.all([checkHealth(), ...boards.map(refresh)]);
-  schedule();
+  try {
+    await Promise.all([checkHealth(), ...boards.map(refresh)]);
+  } finally {
+    polling = false;
+    schedule();
+  }
+}
+
+/**
+ * 제한 시간이 지나면 실패하는 fetch. 응답이 멈춰도 폴링이 다음 차례로 넘어간다
+ * @param {string} url
+ * @param {RequestInit} [init]
+ */
+function fetchWithTimeout(url, init = {}) {
+  return fetch(url, { ...init, signal: AbortSignal.timeout(TIMEOUT_MS) });
 }
 
 function schedule() {
@@ -71,6 +91,8 @@ document.addEventListener("visibilitychange", () => {
     clearTimeout(timer);
     return;
   }
+  // 진행 중인 폴링이 있으면 그 폴링이 끝나며 다음 차례를 잡는다
+  if (polling) return;
   if (Date.now() - lastPoll >= POLL_MS) void poll();
   else schedule();
 });
@@ -79,7 +101,7 @@ async function checkHealth() {
   if (health === null || healthText === null) return;
   let up = false;
   try {
-    const response = await fetch("/health", { cache: "no-store" });
+    const response = await fetchWithTimeout("/health", { cache: "no-store" });
     const body = /** @type {unknown} */ (await response.json());
     up =
       response.ok &&
@@ -88,7 +110,7 @@ async function checkHealth() {
       "status" in body &&
       body.status === "ok";
   } catch {
-    // 연결 실패와 JSON이 아닌 응답은 "응답 없음"이다
+    // 연결 실패, 제한 시간 초과, JSON이 아닌 응답은 "응답 없음"이다
   }
   health.dataset["state"] = up ? "up" : "down";
   healthText.textContent = up ? "서버 정상 · /health ok" : "응답 없음";
@@ -97,7 +119,7 @@ async function checkHealth() {
 /** @param {Board} board */
 async function refresh(board) {
   try {
-    const response = await fetch(
+    const response = await fetchWithTimeout(
       `/public/games/${encodeURIComponent(board.gameId)}/rankings?limit=${String(LIMIT)}`,
     );
     if (response.status === 404) {
@@ -109,8 +131,8 @@ async function refresh(board) {
     }
     if (!response.ok) throw new Error(String(response.status));
     const body = /** @type {PublicRankings} */ (await response.json());
-    const fresh = board.seen === undefined ? new Set() : changed(board, body);
-    board.seen = new Map(body.rankings.map((e) => [e.playerId, e.score]));
+    const fresh = freshRows(board.seen, body.rankings);
+    board.seen = body.rankings;
     board.lastRecordAt = body.lastRecordAt;
     board.state = "ok";
     board.stale = false;
@@ -128,26 +150,11 @@ async function refresh(board) {
 }
 
 /**
- * 지난번과 비교해 새로 들어왔거나 점수가 바뀐 줄
- * @param {Board} board
- * @param {PublicRankings} body
- */
-function changed(board, body) {
-  const fresh = new Set();
-  for (const entry of body.rankings) {
-    if (board.seen?.get(entry.playerId) !== entry.score) {
-      fresh.add(entry.playerId);
-    }
-  }
-  return fresh;
-}
-
-/**
  * 닉네임은 사용자가 정한 값이라 textContent로만 넣는다
  * @param {HTMLOListElement} list
  * @param {Entry[]} entries
  * @param {string} unit
- * @param {Set<string>} [fresh]
+ * @param {Set<number>} [fresh] 칠할 줄 번호(0부터)
  */
 function renderRows(list, entries, unit, fresh = new Set()) {
   const rows = [];
@@ -167,7 +174,7 @@ function renderRows(list, entries, unit, fresh = new Set()) {
       }
       li.append(n, cell("p", entry.playerId), score);
       li.title = entry.playerId;
-      if (fresh.has(entry.playerId)) {
+      if (fresh.has(index)) {
         li.className = "fresh";
         setTimeout(() => li.classList.remove("fresh"), FRESH_MS);
       }
