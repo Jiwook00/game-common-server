@@ -15,11 +15,15 @@
 
 	redir /play /play/ 308
 
-	handle_path /play/* {
+	# /play/는 게임 실행에 필요한 파일만 낸다. config.example.js, 설정 사본 등 나머지는 404다
+	@play path /play/ /play/index.html /play/style.css /play/game.js /play/gcs-client.js /play/outbox.js /play/config.js
+	handle @play {
+		uri strip_prefix /play
 		root * /srv/play
-		file_server {
-			hide .*
-		}
+		file_server
+	}
+	handle /play/* {
+		respond 404
 	}
 	handle @site {
 		root * /srv/site

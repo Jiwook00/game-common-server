@@ -49,10 +49,22 @@ https_get -I https://localhost/ | grep -qi '^content-security-policy:'
 https_get https://localhost/assets/landing.js | grep -q '/public/games/'
 https_get -o /dev/null https://localhost/assets/fonts/gcs-sans.woff2
 https_get https://localhost/play/ | grep -q '<title>반응 속도 게임</title>'
+for file in index.html style.css game.js gcs-client.js outbox.js; do
+  https_get -o /dev/null "https://localhost/play/$file"
+done
+# 게임 실행에 필요 없는 파일은 내지 않는다
+for file in config.example.js .gitignore config.js.bak README.md; do
+  status=$(curl -q --silent --show-error --max-time 5 --cacert "$root_ca" -o /dev/null \
+    -w '%{http_code}' "https://localhost/play/$file")
+  if [ "$status" != 404 ]; then
+    echo "P6 실패: /play/$file 이 $status 다(404여야 한다)" >&2
+    exit 1
+  fi
+done
 play=$(curl -q --silent --show-error --max-time 5 --cacert "$root_ca" -o /dev/null \
   -w '%{http_code} %{redirect_url}' https://localhost/play)
 test "$play" = '308 https://localhost/play/'
 public=$(curl -q --silent --show-error --max-time 5 --cacert "$root_ca" -o /dev/null \
   -w '%{http_code}' https://localhost/public/games/no-such-game/rankings)
 test "$public" = '404'
-echo 'P6 통과: /, /play/는 정적 파일, /health와 공개 랭킹은 서버'
+echo 'P6 통과: /, /play/는 정적 파일(게임 실행 파일만), /health와 공개 랭킹은 서버'
