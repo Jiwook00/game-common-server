@@ -9,6 +9,9 @@ services:
       - "443:443"
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      # 첫 화면과 반응 속도 게임(/play/). config.js는 배포 서버에서 만든다(docs/deploy.md)
+      - ./web:/srv/site:ro
+      - ./examples/sample-game:/srv/play:ro
       - caddy-data:/data
       - caddy-config:/config
     depends_on:
