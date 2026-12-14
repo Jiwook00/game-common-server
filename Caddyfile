@@ -1,3 +1,33 @@
 {$DEPLOY_DOMAIN} {
-	reverse_proxy server:3000
+	encode zstd gzip
+
+	# 첫 화면과 반응 속도 게임은 정적 파일이다. 서버(NestJS)는 API만 맡는다(결정 기록 013)
+	@site path / /index.html /assets/*
+	@static path / /index.html /assets/* /play/*
+	header @static {
+		Content-Security-Policy "default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+		# 파일 이름에 버전이 없어 매번 바뀌었는지 확인한다(ETag)
+		Cache-Control no-cache
+	}
+	header /assets/fonts/* Cache-Control "public, max-age=86400"
+
+	redir /play /play/ 308
+
+	handle_path /play/* {
+		root * /srv/play
+		file_server {
+			hide .*
+		}
+	}
+	handle @site {
+		root * /srv/site
+		file_server {
+			hide .* *.md
+		}
+	}
+	handle {
+		reverse_proxy server:3000
+	}
 }

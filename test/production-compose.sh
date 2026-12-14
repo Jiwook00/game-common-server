@@ -39,3 +39,20 @@ health=$(curl -q --fail --silent --show-error --max-time 5 \
 test "$health" = '{"status":"ok","checks":{"database":"up","redis":"up"}}'
 echo "$health"
 echo 'F2 통과: 서버·PostgreSQL·Redis의 호스트 포트 게시 없음'
+
+# P6: 첫 화면과 /play/는 Caddy가 정적 파일로 내고, API 경로는 서버가 답한다
+https_get() {
+  curl -q --fail --silent --show-error --max-time 5 --cacert "$root_ca" "$@"
+}
+https_get https://localhost/ | grep -q '<title>game-common-server</title>'
+https_get -I https://localhost/ | grep -qi '^content-security-policy:'
+https_get https://localhost/assets/landing.js | grep -q '/public/games/'
+https_get -o /dev/null https://localhost/assets/fonts/gcs-sans.woff2
+https_get https://localhost/play/ | grep -q '<title>반응 속도 게임</title>'
+play=$(curl -q --silent --show-error --max-time 5 --cacert "$root_ca" -o /dev/null \
+  -w '%{http_code} %{redirect_url}' https://localhost/play)
+test "$play" = '308 https://localhost/play/'
+public=$(curl -q --silent --show-error --max-time 5 --cacert "$root_ca" -o /dev/null \
+  -w '%{http_code}' https://localhost/public/games/no-such-game/rankings)
+test "$public" = '404'
+echo 'P6 통과: /, /play/는 정적 파일, /health와 공개 랭킹은 서버'

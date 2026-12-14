@@ -43,7 +43,7 @@ curl -s -X POST localhost:3000/admin/games \
   -H "Content-Type: application/json" \
   -d '{
     "id": "reaction",
-    "name": "반응 속도",
+    "name": "반응 속도 게임",
     "scoreOrder": "asc",
     "maxScore": 10000,
     "allowedOrigins": ["http://localhost:8080"]
