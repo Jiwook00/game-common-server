@@ -35,10 +35,16 @@ export function parsePublicLimit(query: unknown): number {
   return parsed;
 }
 
+/**
+ * `masked`는 앞 2글자만 남기되, 짧은 닉네임도 적어도 한 글자는 가린다.
+ * 1자는 모두 가리고(`***`), 2자는 첫 글자만 남긴다(`a***`). 글자는 코드 포인트로 센다
+ */
 export function displayPlayerId(
   playerId: string,
   display: PlayerIdDisplay,
 ): string {
   if (display === "full") return playerId;
-  return `${Array.from(playerId).slice(0, 2).join("")}***`;
+  const characters = Array.from(playerId);
+  const visible = Math.min(2, characters.length - 1);
+  return `${characters.slice(0, Math.max(0, visible)).join("")}***`;
 }

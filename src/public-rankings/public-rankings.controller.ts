@@ -30,7 +30,8 @@ export class PublicRankingsController {
   constructor(private readonly publicRankings: PublicRankingsService) {}
 
   @Get(":gameId/rankings")
-  @Header("Cache-Control", "public, max-age=5")
+  // 공개를 끄거나 가림으로 바꾸면 다음 요청부터 적용해야 한다. 저장은 하되 매번 ETag로 다시 확인한다
+  @Header("Cache-Control", "no-cache")
   get(
     @Param("gameId") id: string,
     @Query() query: unknown,
