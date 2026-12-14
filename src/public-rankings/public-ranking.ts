@@ -39,8 +39,12 @@ export function parsePublicRankingSettings(
 }
 
 /**
- * 공개 응답에 보일 이름. `nameKey`가 있으면 그 기록의 metadata 값을 읽고, 없거나 빈 문자열이거나
- * 문자열이 아니면 고정 문구를 준다. metadata의 다른 값은 읽지 않는다
+ * 공개 응답에 보일 이름.
+ * - `nameKey`가 없으면 `playerId`가 곧 이름이다. 반응 속도 게임처럼 플레이어가 이름을 직접 입력하는
+ *   게임용이고, `full`이면 `playerId`를 그대로 보인다
+ * - `nameKey`가 있으면 `full`이어도 표시 이름만 보인다. 그 기록의 metadata 값을 읽고, 없거나 빈
+ *   문자열이거나 문자열이 아니거나 `playerId` 원문을 담고 있으면 고정 문구를 준다.
+ *   metadata의 다른 값은 읽지 않는다
  */
 export function displayName(
   playerId: string,
@@ -56,7 +60,14 @@ export function displayName(
     !Array.isArray(metadata)
       ? (metadata as Record<string, unknown>)[settings.nameKey]
       : undefined;
-  if (typeof value !== "string" || value.length === 0) return MISSING_NAME;
+  if (
+    typeof value !== "string" ||
+    value.length === 0 ||
+    // 식별자를 이름으로 넣은 기록(UUID 그대로, 접두·접미 포함)이 식별자를 공개하지 않게 한다
+    value.toLowerCase().includes(playerId.toLowerCase())
+  ) {
+    return MISSING_NAME;
+  }
   return displayPlayerId(value, settings.playerIds);
 }
 
@@ -73,16 +84,22 @@ export function parsePublicLimit(query: unknown): number {
   return parsed;
 }
 
+const graphemes = new Intl.Segmenter("ko", { granularity: "grapheme" });
+
 /**
  * `masked`는 앞 2글자만 남기되, 짧은 닉네임도 적어도 한 글자는 가린다.
- * 1자는 모두 가리고(`***`), 2자는 첫 글자만 남긴다(`a***`). 글자는 코드 포인트로 센다
+ * 1자는 모두 가리고(`***`), 2자는 첫 글자만 남긴다(`a***`). 글자는 화면에 보이는 글자(grapheme)로
+ * 세어, 결합형 이모지(`👍🏻`)나 결합 문자가 한 글자로 남거나 가려진다
  */
 export function displayPlayerId(
   playerId: string,
   display: PlayerIdDisplay,
 ): string {
   if (display === "full") return playerId;
-  const characters = Array.from(playerId);
+  const characters = Array.from(
+    graphemes.segment(playerId),
+    ({ segment }) => segment,
+  );
   const visible = Math.min(2, characters.length - 1);
   return `${characters.slice(0, Math.max(0, visible)).join("")}***`;
 }
