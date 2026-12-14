@@ -31,6 +31,26 @@ export const games = pgTable(
   ],
 );
 
+/**
+ * 첫 화면의 공개 랭킹에 나와도 된다고 동의한 게임. 행이 있으면 공개, 없으면 비공개다.
+ * `player_ids`는 공개 경로에서 닉네임을 보여 주는 방식(전체, 앞 2글자만)이다. 결정 기록 013
+ */
+export const gamePublicRankings = pgTable(
+  "game_public_rankings",
+  {
+    gameId: text("game_id")
+      .primaryKey()
+      .references(() => games.id),
+    playerIds: text("player_ids", { enum: ["full", "masked"] }).notNull(),
+  },
+  (table) => [
+    check(
+      "game_public_rankings_player_ids",
+      sql`${table.playerIds} in ('full', 'masked')`,
+    ),
+  ],
+);
+
 /** 제출된 점수 원본. 지우거나 고치지 않고 쌓는다 */
 export const scores = pgTable(
   "scores",
