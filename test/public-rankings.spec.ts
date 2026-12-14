@@ -339,6 +339,58 @@ describe("P 첫 화면의 공개 랭킹", () => {
     ).toBe("00***");
   });
 
+  it("P9 표시 이름은 플레이어 최고 기록의 이름이고 Redis가 없어도 같다(asc·desc)", async () => {
+    const player = "00000000-0000-4000-8000-0000000000aa";
+    // desc: 높은 점수가 최고 기록. 나중에 낮은 점수로 이름을 바꿔도 최고 기록의 이름이다
+    await submit(pizzaKey, player, 900, { nickname: "best-pizza" });
+    await submit(pizzaKey, player, 100, { nickname: "later-pizza" });
+    // asc: 낮은 점수가 최고 기록
+    await submit(reactionKey, player, 300, { nickname: "slow-run" });
+    await submit(reactionKey, player, 150, { nickname: "best-run" });
+    await submit(reactionKey, player, 200, { nickname: "latest-run" });
+    await publish(pizzaId, "full", { nameKey: "nickname" }).expect(200);
+    await publish(reactionId, "full", { nameKey: "nickname" }).expect(200);
+
+    const pizza = await read(pizzaId).expect(200);
+    const reaction = await read(reactionId).expect(200);
+    expect((pizza.body as { rankings: unknown }).rankings).toEqual([
+      { rank: 1, playerId: "best-pizza", score: 900 },
+    ]);
+    expect((reaction.body as { rankings: unknown }).rankings).toEqual([
+      { rank: 1, playerId: "best-run", score: 150 },
+    ]);
+
+    const fallback = await createApp(
+      database?.url ?? "",
+      await unreachable(redisUrl),
+    );
+    try {
+      const open = request(fallback.getHttpServer() as Server);
+      await open
+        .get(`/public/games/${pizzaId}/rankings`)
+        .expect(200, pizza.body as object);
+      await open
+        .get(`/public/games/${reactionId}/rankings`)
+        .expect(200, reaction.body as object);
+    } finally {
+      await fallback.close();
+    }
+  });
+
+  it("P9 표시 방식은 그대로 두고 nameKey만 바꿔도 이전 ETag로 다시 확인하면 새 이름이 온다", async () => {
+    const player = "00000000-0000-4000-8000-0000000000bb";
+    await submit(pizzaKey, player, 900, { nickname: "dough", tag: "crust" });
+    await publish(pizzaId, "full", { nameKey: "nickname" }).expect(200);
+    const before = await read(pizzaId).expect(200);
+    await publish(pizzaId, "full", { nameKey: "tag" }).expect(200);
+    const after = await read(pizzaId)
+      .set("If-None-Match", String(before.headers["etag"]))
+      .expect(200);
+    expect((after.body as { rankings: unknown }).rankings).toEqual([
+      { rank: 1, playerId: "crust", score: 900 },
+    ]);
+  });
+
   it("P9 nameKey는 영문·숫자·밑줄 1~64자이거나 null이고, 그 밖은 400이다", async () => {
     for (const nameKey of [
       "",
