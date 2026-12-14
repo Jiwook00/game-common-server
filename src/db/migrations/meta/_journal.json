@@ -50,6 +50,13 @@
       "when": 1797223551917,
       "tag": "0006_game_public_rankings",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1797225672583,
+      "tag": "0007_public_rankings_name_key",
+      "breakpoints": true
     }
   ]
 }

@@ -8,7 +8,7 @@ Pretendard는 SIL Open Font License 1.1이고 "Pretendard"가 예약 글꼴 이�
 
 ```sh
 pip install fonttools brotli
-cat web/index.html web/assets/*.js > text.txt
+{ cat web/index.html web/assets/*.js; printf '이름 없음'; } > text.txt  # 서버가 주는 고정 문구도 넣는다
 pyftsubset PretendardVariable.ttf --text-file=text.txt \
   --unicodes="U+0020-007E,U+00A0,U+00B7,U+2014,U+2026,U+2190-2193" \
   --layout-features='*' --flavor=woff2 --output-file=web/assets/fonts/gcs-sans.woff2

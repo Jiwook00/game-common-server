@@ -4,11 +4,7 @@ import { DATABASE, type Database } from "../db/database.module";
 import { gamePublicRankings, games, scores } from "../db/schema";
 import { gameFields, isGameId, type Game } from "../games/game";
 import { RankingsService } from "../scores/rankings.service";
-import {
-  displayPlayerId,
-  type PlayerIdDisplay,
-  type PublicRankingSettings,
-} from "./public-ranking";
+import { displayName, type PublicRankingSettings } from "./public-ranking";
 
 export interface PublicRankings {
   game: Pick<Game, "id" | "name" | "scoreOrder">;
@@ -40,6 +36,7 @@ export class PublicRankingsService {
       .select({
         ...gameFields,
         playerIds: gamePublicRankings.playerIds,
+        nameKey: gamePublicRankings.nameKey,
         lastRecordAt: sql<Date | string | null>`(${lastRecordAt})`,
       })
       .from(games)
@@ -47,16 +44,17 @@ export class PublicRankingsService {
       .where(eq(games.id, id));
     if (found === undefined) throw new NotFoundException(NOT_PUBLIC);
 
-    const { playerIds, lastRecordAt: last, ...game } = found;
+    const { playerIds, nameKey, lastRecordAt: last, ...game } = found;
     const { rankings } = await this.rankings.get(game, {
       limit,
       playerId: undefined,
     });
     return {
       game: { id: game.id, name: game.name, scoreOrder: game.scoreOrder },
-      rankings: rankings.map(({ rank, playerId, score }) => ({
+      // playerId 칸에는 표시 이름(설정에 따라 metadata 값, 가림 적용)만 담는다
+      rankings: rankings.map(({ rank, playerId, score, metadata }) => ({
         rank,
-        playerId: displayPlayerId(playerId, playerIds),
+        playerId: displayName(playerId, metadata, { playerIds, nameKey }),
         score,
       })),
       lastRecordAt: last === null ? null : new Date(last).toISOString(),
@@ -65,17 +63,17 @@ export class PublicRankingsService {
 
   async publish(
     id: string,
-    playerIds: PlayerIdDisplay,
+    settings: Omit<PublicRankingSettings, "gameId">,
   ): Promise<PublicRankingSettings> {
     await this.assertGame(id);
     await this.db
       .insert(gamePublicRankings)
-      .values({ gameId: id, playerIds })
+      .values({ gameId: id, ...settings })
       .onConflictDoUpdate({
         target: gamePublicRankings.gameId,
-        set: { playerIds },
+        set: settings,
       });
-    return { gameId: id, playerIds };
+    return { gameId: id, ...settings };
   }
 
   async unpublish(id: string): Promise<void> {
