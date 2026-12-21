@@ -94,6 +94,17 @@ nc -vz -w 3 game-server.dwook.co 6379
 
 HTTPS가 실패하면 먼저 DNS 응답과 보안 그룹의 80·443을 확인한 뒤, EC2에서 `sudo docker compose -p gcs-prod -f compose.prod.yaml logs --tail=100 caddy server`를 실행해 인증서와 서버 상태를 확인한다.
 
+### 실제 접속 IP 확인
+
+배포 후 외부 네트워크에서 등록한 테스트 게임에 HTTPS로 점수를 제출한다. 6단계에서 게임을 먼저 등록한 뒤 확인해도 된다. EC2에서 해당 게임의 카운터가 만료되기 전에 아래 명령을 실행한다. `<테스트-게임-ID>`를 제출에 사용한 게임 ID로 바꾼다.
+
+```sh
+sudo docker compose -p gcs-prod -f compose.prod.yaml exec -T redis \
+  redis-cli --scan --pattern 'gcs:rate-limit:scores:<테스트-게임-ID>:*'
+```
+
+키 끝의 IP를 외부 요청을 보낸 네트워크의 공인 출구 IP와 비교한다. 가능하면 서로 다른 두 외부 네트워크에서 확인한다. Docker가 IPv6나 userland-proxy 경로에서 게이트웨이 주소를 전달하면 Caddy도 그 주소를 보게 되고, 사용자들이 같은 한도를 쓴다. 게이트웨이 주소가 나오면 Docker의 포트 게시 경로를 확인한다.
+
 ## 6. 첫 화면과 반응 속도 게임 열기
 
 `/`(첫 화면)와 `/play/`(반응 속도 게임)는 Caddy가 저장소의 `web/`과 `examples/sample-game/`을 읽기 전용으로 붙여 내보낸다. 5단계로 서버를 띄웠다면 두 주소는 이미 열려 있다. 남은 것은 반응 속도 게임을 등록해 `/play/`의 설정 파일을 만들고, 첫 화면에 보일 두 게임의 공개를 켜는 일이다([결정 013](decisions/013-첫-화면과-공개-랭킹.md)). EC2의 저장소 디렉터리에서 실행한다.

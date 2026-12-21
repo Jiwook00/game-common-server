@@ -15,18 +15,29 @@ import { APP_CONFIG } from "../config/tokens";
 import type { GameRequest } from "../games/game-key.guard";
 import { REDIS } from "../redis/redis.module";
 
-export const RateLimit = Reflector.createDecorator<string | undefined>();
+interface RateLimitOptions {
+  name: string;
+  limit?: number;
+  windowSeconds: number;
+}
 
-// 한 명령 안에서 증가와 만료를 처리해 연결이 끊겨도 만료 없는 키를 남기지 않는다.
-const increment = `
-local count = redis.call('INCR', KEYS[1])
-local ttl = redis.call('PTTL', KEYS[1])
-if ttl < 0 then
-  redis.call('EXPIRE', KEYS[1], 60)
-  ttl = 60000
-end
-return {count, ttl}
-`;
+const rateLimitMetadata = Reflector.createDecorator<
+  RateLimitOptions | undefined
+>();
+
+/** GameKeyGuard가 먼저 실행되어 요청에 게임을 넣어야 한다. */
+export function RateLimit(options: RateLimitOptions): MethodDecorator {
+  const { limit, windowSeconds } = options;
+  if (!Number.isSafeInteger(windowSeconds) || windowSeconds < 1) {
+    throw new Error("요청 제한 창은 양의 정수 초여야 한다");
+  }
+  if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1)) {
+    throw new Error("요청 한도는 양의 정수여야 한다");
+  }
+  return rateLimitMetadata(options);
+}
+
+const REDIS_RATE_LIMIT_TIMEOUT_MS = 100;
 
 @Injectable()
 export class GameRateLimitGuard implements CanActivate {
@@ -37,27 +48,39 @@ export class GameRateLimitGuard implements CanActivate {
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
-    const bucket = this.reflector.get(RateLimit, context.getHandler());
-    if (bucket === undefined) return true;
+    const options = this.reflector.get(rateLimitMetadata, context.getHandler());
+    if (options === undefined) return true;
+    const {
+      name,
+      windowSeconds,
+      limit = this.config.rateLimitPerMinute,
+    } = options;
 
     const http = context.switchToHttp();
     const request = http.getRequest<GameRequest>();
     if (request.game === undefined) throw new UnauthorizedException();
     if (this.redis.status !== "ready") return true;
 
-    const key = `gcs:rate-limit:${bucket}:${request.game.id}:${request.ip ?? "unknown"}`;
+    const key = `gcs:rate-limit:${name}:${request.game.id}:${request.ip ?? "unknown"}`;
     let count: number;
     let ttl: number;
+    let timer: NodeJS.Timeout | undefined;
     try {
-      [count, ttl] = (await this.redis.eval(increment, 1, key)) as [
-        number,
-        number,
-      ];
+      const increment = this.redis.incrementGameRateLimit(key, windowSeconds);
+      // 제한 확인만 먼저 포기하고 공유 Redis 연결과 다른 명령은 그대로 둔다.
+      const timeout = new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => {
+          reject(new Error("Redis 요청 제한 확인 시간 초과"));
+        }, REDIS_RATE_LIMIT_TIMEOUT_MS);
+      });
+      [count, ttl] = await Promise.race([increment, timeout]);
     } catch {
       return true;
+    } finally {
+      clearTimeout(timer);
     }
 
-    if (count <= this.config.rateLimitPerMinute) return true;
+    if (count <= limit) return true;
 
     const response = http.getResponse<Response>();
     response.setHeader(

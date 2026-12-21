@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { ExecutionContextHost } from "@nestjs/core/helpers/execution-context-host";
 import type { NestExpressApplication } from "@nestjs/platform-express";
 import { Test } from "@nestjs/testing";
 import type { Redis } from "ioredis";
@@ -9,9 +10,15 @@ import { AppModule } from "../src/app.module";
 import { loadConfig } from "../src/config/config";
 import { PG_POOL } from "../src/db/database.module";
 import { runMigrations } from "../src/db/migrate";
+import {
+  GameRateLimitGuard,
+  RateLimit,
+} from "../src/rate-limit/game-rate-limit.guard";
 import { REDIS } from "../src/redis/redis.module";
 import { RankingCache } from "../src/scores/ranking-cache";
+import { ScoresController } from "../src/scores/scores.controller";
 import { redisUrl, unreachable } from "./support/services";
+import { startTcpProxy, type TcpProxy } from "./support/tcp-proxy";
 import { createTestDatabase, type TestDatabase } from "./support/test-database";
 
 type GameInput = {
@@ -31,8 +38,11 @@ describe("B 점수 제출과 기록", () => {
   let lowKey: string;
   let highId: string;
   let lowId: string;
+  let redisProxy: TcpProxy | undefined;
 
   beforeEach(async ({ task }) => {
+    const stalled = task.name.includes("응답하지 않는 Redis");
+    if (stalled) redisProxy = await startTcpProxy(redisUrl);
     database = await createTestDatabase();
     await runMigrations(database.url);
     const module = await Test.createTestingModule({
@@ -40,9 +50,11 @@ describe("B 점수 제출과 기록", () => {
         AppModule.forRoot(
           loadConfig({
             DATABASE_URL: database.url,
-            REDIS_URL: task.name.startsWith("B11")
-              ? await unreachable(redisUrl)
-              : redisUrl,
+            REDIS_URL:
+              redisProxy?.url ??
+              (task.name.startsWith("B11")
+                ? await unreachable(redisUrl)
+                : redisUrl),
             RATE_LIMIT_PER_MINUTE: /^B(?:9|1[012]) /.test(task.name)
               ? "2"
               : undefined,
@@ -82,7 +94,7 @@ describe("B 점수 제출과 기록", () => {
       if (app !== undefined) {
         const redis = app.get<Redis>(REDIS);
         try {
-          if (redis.status === "ready")
+          if (redisProxy === undefined && redis.status === "ready")
             await redis.del(
               ...[highId, lowId].flatMap((id) => [
                 `gcs:rankings:{${id}}:order`,
@@ -95,6 +107,8 @@ describe("B 점수 제출과 기록", () => {
       }
     } finally {
       app = undefined;
+      await redisProxy?.close();
+      redisProxy = undefined;
       await database?.drop();
       database = undefined;
     }
@@ -164,6 +178,31 @@ describe("B 점수 제출과 기록", () => {
     await submit(highKey, entry("next-window", 100)).expect(201);
   });
 
+  it("B9 요청 종류마다 명시한 한도와 창을 쓴다", async () => {
+    class StartRoute {
+      @RateLimit({ name: "start", limit: 1, windowSeconds: 7 })
+      start(): void {}
+    }
+    if (app === undefined) throw new Error("테스트 서버가 없다");
+    const redis = app.get<Redis>(REDIS);
+    expect(await redis.ping()).toBe("PONG");
+    const setHeader = vi.fn();
+    const context = new ExecutionContextHost(
+      [{ game: { id: highId }, ip: "192.0.2.1" }, { setHeader }],
+      StartRoute,
+      // 호출 없이 메서드에 붙은 메타데이터를 읽는다.
+      // eslint-disable-next-line @typescript-eslint/unbound-method
+      StartRoute.prototype.start,
+    );
+    const guard = app.get(GameRateLimitGuard);
+    await expect(guard.canActivate(context)).resolves.toBe(true);
+    await expect(guard.canActivate(context)).rejects.toMatchObject({
+      status: 429,
+    });
+    expect(setHeader).toHaveBeenCalledWith("Retry-After", "7");
+    await submit(highKey, entry("separate-bucket", 100)).expect(201);
+  });
+
   it("B10 다른 접속 IP와 다른 게임에는 각각 한도가 있다", async () => {
     const from = (key: string, ip: string) =>
       submit(key, entry("limited", 100)).set("X-Forwarded-For", ip);
@@ -180,6 +219,35 @@ describe("B 점수 제출과 기록", () => {
       await submit(highKey, entry("redis-down", 100)).expect(201);
     }
     expect(await count()).toBe(3);
+  });
+
+  it("B11 연결된 채 응답하지 않는 Redis에서는 제한 확인만 빠르게 통과한다", async () => {
+    if (app === undefined || redisProxy === undefined)
+      throw new Error("테스트 서버가 없다");
+    const redis = app.get<Redis>(REDIS);
+    expect(await redis.ping()).toBe("PONG");
+    expect(redis.status).toBe("ready");
+    const context = new ExecutionContextHost(
+      [{ game: { id: highId }, ip: "192.0.2.1" }],
+      ScoresController,
+      // 호출 없이 메서드에 붙은 메타데이터를 읽는다.
+      // eslint-disable-next-line @typescript-eslint/unbound-method
+      ScoresController.prototype.submit,
+    );
+
+    const guard = app.get(GameRateLimitGuard);
+    redisProxy.stallReplies();
+    const start = performance.now();
+    try {
+      await expect(guard.canActivate(context)).resolves.toBe(true);
+      const elapsed = performance.now() - start;
+      expect(elapsed).toBeGreaterThanOrEqual(75);
+      expect(elapsed).toBeLessThan(750);
+      expect(redis.status).toBe("ready");
+    } finally {
+      // 응답을 버린 연결은 다시 쓰지 않는다.
+      redisProxy.cut();
+    }
   });
 
   it("B12 직접 접속에서는 전달 IP 헤더를 신뢰하지 않는다", async () => {

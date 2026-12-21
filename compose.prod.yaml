@@ -97,6 +97,7 @@ networks:
   proxy:
     ipam:
       config:
+        # 호스트의 다른 네트워크와 겹치면 서브넷과 위 고정 주소를 함께 바꾼다.
         - subnet: 10.203.35.0/29
 
 volumes:

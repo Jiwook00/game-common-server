@@ -52,7 +52,7 @@ PostgreSQL·Redis에 붙는 테스트는 `npm run check`에서 자동으로 돈�
 | B8  | 게임 키 없이 또는 잘못된 키로 점수 제출·랭킹 조회를 한다          | 401                                                                                                                                | `test/scores.spec.ts`                               |
 | B9  | IP와 게임의 분당 점수 제출 한도를 넘긴다                          | 429와 남은 초를 담은 `Retry-After`를 준다. 만료 후 다시 받는다                                                                     | `test/scores.spec.ts`                               |
 | B10 | 한 IP와 게임의 제출 한도를 소진한다                               | 다른 IP의 같은 게임, 같은 IP의 다른 게임은 제출할 수 있다                                                                          | `test/scores.spec.ts`                               |
-| B11 | Redis에 연결할 수 없을 때 점수를 제출한다                         | 제출은 성공하고 PostgreSQL에 기록된다                                                                                              | `test/scores.spec.ts`                               |
+| B11 | Redis 연결 실패 또는 무응답 중 점수를 제출한다                    | 제출은 성공하고 PostgreSQL에 기록된다. 응답 없는 제한 카운터는 100ms 후 건너뛴다                                                   | `test/scores.spec.ts`                               |
 | B12 | 클라이언트가 전달 IP 헤더를 바꾼다                                | 직접 접속과 Caddy 경유 모두 같은 IP의 한도를 유지한다                                                                              | `test/scores.spec.ts`, `test/production-compose.sh` |
 
 ## C. Redis 랭킹

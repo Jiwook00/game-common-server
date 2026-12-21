@@ -8,6 +8,7 @@ import {
 import { Redis } from "ioredis";
 import type { AppConfig } from "../config/config";
 import { APP_CONFIG } from "../config/tokens";
+import { defineRateLimitCommand } from "../rate-limit/rate-limit-command";
 
 export const REDIS = Symbol("REDIS");
 
@@ -36,6 +37,7 @@ export const REDIS = Symbol("REDIS");
           if (down) logger.log("연결이 복구됐다");
           down = false;
         });
+        defineRateLimitCommand(redis);
         return redis;
       },
     },

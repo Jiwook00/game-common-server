@@ -32,7 +32,7 @@ export class ScoresController {
   /** 새 기록은 201, 같은 요청 ID의 재전송은 처음 기록을 200으로 돌려준다 */
   @Post()
   @UseGuards(GameKeyGuard, GameOriginGuard, GameRateLimitGuard)
-  @RateLimit("scores")
+  @RateLimit({ name: "scores", windowSeconds: 60 })
   @Header("Cache-Control", "no-store")
   async submit(
     @CurrentGame() game: Game,
