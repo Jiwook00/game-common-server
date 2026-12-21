@@ -60,7 +60,18 @@ cd game-common-server
 (set -euC; umask 077; db_password=$(openssl rand -hex 32); admin_token=$(openssl rand -hex 32); session_secret=$(openssl rand -hex 32); printf 'DEPLOY_DOMAIN=game-server.dwook.co\nPOSTGRES_PASSWORD=%s\nADMIN_TOKEN=%s\nSESSION_TOKEN_SECRET=%s\n' "$db_password" "$admin_token" "$session_secret" > .env)
 ```
 
-이미 `.env`가 있는 서버는 `SESSION_TOKEN_SECRET=$(openssl rand -hex 32)` 줄을 직접 추가하고 서버를 다시 만든다. 값이 없어도 서버는 뜨지만 판 시작 토큰을 켠 게임의 시작·제출은 503이다. 이미 등록한 반응 속도 게임은 `PATCH /admin/games/reaction/session`에 `{"sessionMinMs":3000}`을 보내 켠다([게임 등록](game-registration.md#판-시작-토큰-켜기)).
+이미 `.env`가 있는 서버(판 시작 토큰 도입 전에 만든 서버)는 다음 순서로 `SESSION_TOKEN_SECRET`을 더한다. `.env`는 셸이 아니라 Compose가 읽으므로 `$(…)`를 줄에 적으면 명령이 실행되지 않고 글자 그대로 들어가 서버가 뜨지 않는다. 셸에서 값을 만든 뒤 넣는다. 값은 출력하지 않는다.
+
+1. 아직 없을 때만 추가한다. 있는 줄은 덮어쓰지 않는다(바꾸면 이미 나간 토큰이 모두 무효가 된다).
+
+   ```sh
+   (set -eu; if grep -q '^SESSION_TOKEN_SECRET=.' .env; then echo "이미 있다. 그대로 둔다"; else (umask 077; printf 'SESSION_TOKEN_SECRET=%s\n' "$(openssl rand -hex 32)" >> .env); fi)
+   ```
+
+2. 5단계의 `up --build -d --wait`로 서버를 다시 만들고, `/health`가 200인지 확인한다.
+3. 켠 게임이 있으면 그다음에 켠다. 이미 등록한 `reaction`은 `PATCH /admin/games/reaction/session`에 `{"sessionMinMs":3000}`을 보낸다([게임 등록](game-registration.md#판-시작-토큰-켜기)). 비밀키 없이 켜면 그 게임의 시작·제출이 503이므로 서버가 뜬 것을 확인한 뒤에 켠다.
+
+값이 없어도 서버는 뜨지만 판 시작 토큰을 켠 게임의 시작·제출은 503이다. 끈 게임은 영향이 없다.
 
 PostgreSQL은 새 볼륨을 초기화할 때 이 비밀번호를 적용한다. 운영 중 비밀번호를 바꾸려면 PostgreSQL 역할의 비밀번호와 `.env`를 같이 갱신해야 한다. 평소 재배포에는 기존 `.env`를 그대로 쓴다. 구성을 확인할 때는 값이 출력되지 않는 `config --quiet`를 사용한다.
 

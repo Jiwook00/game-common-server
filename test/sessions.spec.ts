@@ -4,7 +4,7 @@ import { Test } from "@nestjs/testing";
 import type { Redis } from "ioredis";
 import type { Pool } from "pg";
 import request from "supertest";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppModule } from "../src/app.module";
 import { loadConfig } from "../src/config/config";
 import { PG_POOL } from "../src/db/database.module";
@@ -217,6 +217,8 @@ describe("S 판 시작 토큰", () => {
       sessionToken,
       requestId: sessionId,
     }).expect(200);
+    // 같은 토큰에 다른 내용을 실으면 기존 규칙대로 409이고 처음 기록은 그대로다
+    await submit(on.key, { ...play, score: 251, sessionToken }).expect(409);
     expect(await count()).toBe(1);
   });
 
@@ -234,6 +236,51 @@ describe("S 판 시작 토큰", () => {
     await submit(on.key, { ...play, sessionToken: later.sessionToken }).expect(
       201,
     );
+  });
+
+  it("S4 같은 토큰은 최소 시간 직전까지 400이고 정확히 최소 시간부터 받으며, 시계가 뒤로 가도 400이다", async () => {
+    const startedAt = Date.now();
+    const sessionToken = signSessionToken(secret, {
+      gameId: on.id,
+      sessionId: "boundary-min",
+      startedAt,
+    });
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(startedAt - 1);
+      await submit(on.key, { ...play, sessionToken }).expect(400);
+      vi.setSystemTime(startedAt + 59_999);
+      await submit(on.key, { ...play, sessionToken }).expect(400);
+      expect(await count()).toBe(0);
+      vi.setSystemTime(startedAt + 60_000);
+      await submit(on.key, { ...play, sessionToken }).expect(201);
+      // 같은 토큰의 재전송은 최소 시간이 지난 뒤라 처음 기록을 돌려준다
+      await submit(on.key, { ...play, sessionToken }).expect(200);
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(await count()).toBe(1);
+  });
+
+  it("S5 같은 토큰은 정확히 1시간까지 받고(재전송 포함) 그 직후부터 400이다", async () => {
+    const startedAt = Date.now();
+    const sessionToken = signSessionToken(secret, {
+      gameId: on.id,
+      sessionId: "boundary-max",
+      startedAt,
+    });
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(startedAt + HOUR - 1);
+      await submit(on.key, { ...play, sessionToken }).expect(201);
+      vi.setSystemTime(startedAt + HOUR);
+      await submit(on.key, { ...play, sessionToken }).expect(200);
+      vi.setSystemTime(startedAt + HOUR + 1);
+      await submit(on.key, { ...play, sessionToken }).expect(400);
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(await count()).toBe(1);
   });
 
   it("S5 발급한 지 1시간이 넘은 토큰은 400이고 기록하지 않는다", async () => {
