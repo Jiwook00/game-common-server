@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
-import type { Server } from "node:http";
-import type { INestApplication } from "@nestjs/common";
+import { ExecutionContextHost } from "@nestjs/core/helpers/execution-context-host";
+import type { NestExpressApplication } from "@nestjs/platform-express";
 import { Test } from "@nestjs/testing";
 import type { Redis } from "ioredis";
 import type { Pool } from "pg";
@@ -10,9 +10,15 @@ import { AppModule } from "../src/app.module";
 import { loadConfig } from "../src/config/config";
 import { PG_POOL } from "../src/db/database.module";
 import { runMigrations } from "../src/db/migrate";
+import {
+  GameRateLimitGuard,
+  RateLimit,
+} from "../src/rate-limit/game-rate-limit.guard";
 import { REDIS } from "../src/redis/redis.module";
 import { RankingCache } from "../src/scores/ranking-cache";
-import { redisUrl } from "./support/services";
+import { ScoresController } from "../src/scores/scores.controller";
+import { redisUrl, unreachable } from "./support/services";
+import { startTcpProxy, type TcpProxy } from "./support/tcp-proxy";
 import { createTestDatabase, type TestDatabase } from "./support/test-database";
 
 type GameInput = {
@@ -25,15 +31,18 @@ const adminToken = randomBytes(32).toString("hex");
 
 describe("B 점수 제출과 기록", () => {
   let database: TestDatabase | undefined;
-  let app: INestApplication | undefined;
+  let app: NestExpressApplication | undefined;
   let server: ReturnType<typeof request>;
   let pool: Pool;
   let highKey: string;
   let lowKey: string;
   let highId: string;
   let lowId: string;
+  let redisProxy: TcpProxy | undefined;
 
-  beforeEach(async () => {
+  beforeEach(async ({ task }) => {
+    const stalled = task.name.includes("응답하지 않는 Redis");
+    if (stalled) redisProxy = await startTcpProxy(redisUrl);
     database = await createTestDatabase();
     await runMigrations(database.url);
     const module = await Test.createTestingModule({
@@ -41,15 +50,27 @@ describe("B 점수 제출과 기록", () => {
         AppModule.forRoot(
           loadConfig({
             DATABASE_URL: database.url,
-            REDIS_URL: redisUrl,
+            REDIS_URL:
+              redisProxy?.url ??
+              (task.name.startsWith("B11")
+                ? await unreachable(redisUrl)
+                : redisUrl),
+            RATE_LIMIT_PER_MINUTE: /^B(?:9|1[012]) /.test(task.name)
+              ? "2"
+              : undefined,
             ADMIN_TOKEN: adminToken,
           }),
         ),
       ],
     }).compile();
-    app = module.createNestApplication();
+    app = module.createNestApplication<NestExpressApplication>();
+    if (task.name.startsWith("B10")) {
+      app.set("trust proxy", "127.0.0.1");
+    } else if (task.name.startsWith("B12")) {
+      app.set("trust proxy", "192.0.2.3");
+    }
     await app.init();
-    server = request(app.getHttpServer() as Server);
+    server = request(app.getHttpServer());
     pool = app.get<Pool>(PG_POOL);
     const suffix = randomBytes(8).toString("hex");
     highId = `pizza-${suffix}`;
@@ -73,18 +94,21 @@ describe("B 점수 제출과 기록", () => {
       if (app !== undefined) {
         const redis = app.get<Redis>(REDIS);
         try {
-          await redis.del(
-            ...[highId, lowId].flatMap((id) => [
-              `gcs:rankings:{${id}}:order`,
-              `gcs:rankings:{${id}}:players`,
-            ]),
-          );
+          if (redisProxy === undefined && redis.status === "ready")
+            await redis.del(
+              ...[highId, lowId].flatMap((id) => [
+                `gcs:rankings:{${id}}:order`,
+                `gcs:rankings:{${id}}:players`,
+              ]),
+            );
         } finally {
           await app.close();
         }
       }
     } finally {
       app = undefined;
+      await redisProxy?.close();
+      redisProxy = undefined;
       await database?.drop();
       database = undefined;
     }
@@ -122,6 +146,117 @@ describe("B 점수 제출과 기록", () => {
     sequence += 1;
     return { playerId, score, requestId: `req-${String(sequence)}`, ...extra };
   }
+
+  it("B9 동시에 보내도 한도까지만 기록하고 창이 끝나면 다시 받는다", async () => {
+    const responses = await Promise.all(
+      Array.from({ length: 4 }, () => submit(highKey, entry("limited", 100))),
+    );
+    expect(responses.map(({ status }) => status).sort()).toEqual([
+      201, 201, 429, 429,
+    ]);
+    expect(await count()).toBe(2);
+    const redis = app?.get<Redis>(REDIS);
+    const keys = await redis?.keys(`gcs:rate-limit:scores:${highId}:*`);
+    expect(keys).toHaveLength(1);
+    const key = keys?.[0];
+    if (redis === undefined || key === undefined)
+      throw new Error("제한 키가 없다");
+    expect(await redis.ttl(key)).toBeGreaterThan(0);
+    for (const response of responses.filter(({ status }) => status === 429)) {
+      const seconds = Number(response.get("Retry-After"));
+      expect(Number.isInteger(seconds)).toBe(true);
+      expect(seconds).toBeGreaterThan(0);
+      expect(seconds).toBeLessThanOrEqual(60);
+    }
+    await redis.pexpire(key, 3000);
+    const denied = await submit(highKey, entry("limited", 100)).expect(429);
+    expect(Number(denied.get("Retry-After"))).toBeLessThanOrEqual(3);
+    await redis.pexpire(key, 1);
+    await vi.waitFor(async () => {
+      expect(await redis.exists(key)).toBe(0);
+    });
+    await submit(highKey, entry("next-window", 100)).expect(201);
+  });
+
+  it("B9 요청 종류마다 명시한 한도와 창을 쓴다", async () => {
+    class StartRoute {
+      @RateLimit({ name: "start", limit: 1, windowSeconds: 7 })
+      start(): void {}
+    }
+    if (app === undefined) throw new Error("테스트 서버가 없다");
+    const redis = app.get<Redis>(REDIS);
+    expect(await redis.ping()).toBe("PONG");
+    const setHeader = vi.fn();
+    const context = new ExecutionContextHost(
+      [{ game: { id: highId }, ip: "192.0.2.1" }, { setHeader }],
+      StartRoute,
+      // 호출 없이 메서드에 붙은 메타데이터를 읽는다.
+      // eslint-disable-next-line @typescript-eslint/unbound-method
+      StartRoute.prototype.start,
+    );
+    const guard = app.get(GameRateLimitGuard);
+    await expect(guard.canActivate(context)).resolves.toBe(true);
+    await expect(guard.canActivate(context)).rejects.toMatchObject({
+      status: 429,
+    });
+    expect(setHeader).toHaveBeenCalledWith("Retry-After", "7");
+    await submit(highKey, entry("separate-bucket", 100)).expect(201);
+  });
+
+  it("B10 다른 접속 IP와 다른 게임에는 각각 한도가 있다", async () => {
+    const from = (key: string, ip: string) =>
+      submit(key, entry("limited", 100)).set("X-Forwarded-For", ip);
+    const firstIp = "192.0.2.1";
+    await from(highKey, firstIp).expect(201);
+    await from(highKey, firstIp).expect(201);
+    await from(highKey, firstIp).expect(429);
+    await from(highKey, "192.0.2.2").expect(201);
+    await from(lowKey, firstIp).expect(201);
+  });
+
+  it("B11 Redis에 연결할 수 없어도 점수를 PostgreSQL에 저장한다", async () => {
+    for (let index = 0; index < 3; index += 1) {
+      await submit(highKey, entry("redis-down", 100)).expect(201);
+    }
+    expect(await count()).toBe(3);
+  });
+
+  it("B11 연결된 채 응답하지 않는 Redis에서는 제한 확인만 빠르게 통과한다", async () => {
+    if (app === undefined || redisProxy === undefined)
+      throw new Error("테스트 서버가 없다");
+    const redis = app.get<Redis>(REDIS);
+    expect(await redis.ping()).toBe("PONG");
+    expect(redis.status).toBe("ready");
+    const context = new ExecutionContextHost(
+      [{ game: { id: highId }, ip: "192.0.2.1" }],
+      ScoresController,
+      // 호출 없이 메서드에 붙은 메타데이터를 읽는다.
+      // eslint-disable-next-line @typescript-eslint/unbound-method
+      ScoresController.prototype.submit,
+    );
+
+    const guard = app.get(GameRateLimitGuard);
+    redisProxy.stallReplies();
+    const start = performance.now();
+    try {
+      await expect(guard.canActivate(context)).resolves.toBe(true);
+      const elapsed = performance.now() - start;
+      expect(elapsed).toBeGreaterThanOrEqual(75);
+      expect(elapsed).toBeLessThan(750);
+      expect(redis.status).toBe("ready");
+    } finally {
+      // 응답을 버린 연결은 다시 쓰지 않는다.
+      redisProxy.cut();
+    }
+  });
+
+  it("B12 직접 접속에서는 전달 IP 헤더를 신뢰하지 않는다", async () => {
+    await submit(highKey, entry("direct", 100)).expect(201);
+    await submit(highKey, entry("direct", 100)).expect(201);
+    await submit(highKey, entry("direct", 100))
+      .set("X-Forwarded-For", "192.0.2.2")
+      .expect(429);
+  });
 
   it("E13 게임 행 잠금 대기가 길면 503을 받고 같은 요청을 다시 보낼 수 있다", async () => {
     const blocker = await pool.connect();

@@ -4,6 +4,9 @@ services:
     restart: unless-stopped
     environment:
       DEPLOY_DOMAIN: ${DEPLOY_DOMAIN:?DEPLOY_DOMAIN을 .env에 설정하세요}
+    networks:
+      proxy:
+        ipv4_address: &caddy-ip 10.203.35.2
     ports:
       - "80:80"
       - "443:443"
@@ -33,12 +36,18 @@ services:
 
   server:
     build: .
+    networks:
+      proxy:
+        ipv4_address: 10.203.35.3
+      default: {}
     restart: unless-stopped
     environment:
       PORT: 3000
       DB_POOL_MAX: "${DB_POOL_MAX:-10}"
       DATABASE_URL: postgres://gcs:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD를 .env에 설정하세요}@postgres:5432/gcs
       REDIS_URL: redis://redis:6379
+      RATE_LIMIT_PER_MINUTE: "${RATE_LIMIT_PER_MINUTE:-120}"
+      TRUSTED_PROXY_IP: *caddy-ip
       ADMIN_TOKEN: ${ADMIN_TOKEN:?ADMIN_TOKEN을 .env에 설정하세요}
     depends_on:
       postgres:
@@ -83,6 +92,13 @@ services:
       interval: 5s
       timeout: 3s
       retries: 12
+
+networks:
+  proxy:
+    ipam:
+      config:
+        # 호스트의 다른 네트워크와 겹치면 서브넷과 위 고정 주소를 함께 바꾼다.
+        - subnet: 10.203.35.0/29
 
 volumes:
   postgres-data:

@@ -1,3 +1,5 @@
+import { isIP } from "node:net";
+
 // 환경 변수는 여기서 한 번만 읽고 검증한다. 다른 곳에서 process.env를 직접 읽지 않는다.
 
 export interface AppConfig {
@@ -5,6 +7,8 @@ export interface AppConfig {
   databaseUrl: string;
   dbPoolMax: number;
   redisUrl: string;
+  rateLimitPerMinute: number;
+  trustedProxyIp?: string;
   adminToken?: string;
 }
 
@@ -66,6 +70,16 @@ export function loadConfig(env: Env): AppConfig {
     problems.push("DB_POOL_MAX는 양의 정수여야 한다");
   }
 
+  const rateLimitPerMinute = Number(env["RATE_LIMIT_PER_MINUTE"] ?? "120");
+  if (!Number.isSafeInteger(rateLimitPerMinute) || rateLimitPerMinute < 1) {
+    problems.push("RATE_LIMIT_PER_MINUTE는 양의 정수여야 한다");
+  }
+
+  const trustedProxyIp = env["TRUSTED_PROXY_IP"] || undefined;
+  if (trustedProxyIp !== undefined && isIP(trustedProxyIp) === 0) {
+    problems.push("TRUSTED_PROXY_IP는 단일 IP 주소여야 한다");
+  }
+
   const adminToken = env["ADMIN_TOKEN"] || undefined;
   if (adminToken !== undefined && !ADMIN_TOKEN_PATTERN.test(adminToken)) {
     problems.push(
@@ -74,7 +88,14 @@ export function loadConfig(env: Env): AppConfig {
   }
 
   if (problems.length > 0) throw new ConfigError(problems);
-  const config: AppConfig = { port, databaseUrl, dbPoolMax, redisUrl };
+  const config: AppConfig = {
+    port,
+    databaseUrl,
+    dbPoolMax,
+    redisUrl,
+    rateLimitPerMinute,
+  };
+  if (trustedProxyIp !== undefined) config.trustedProxyIp = trustedProxyIp;
   if (adminToken !== undefined) config.adminToken = adminToken;
   return config;
 }

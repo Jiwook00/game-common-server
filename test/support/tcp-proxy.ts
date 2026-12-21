@@ -8,6 +8,8 @@ export interface TcpProxy {
   /** 열린 연결을 모두 끊고, 되살릴 때까지 새 연결도 바로 끊는다 */
   cut(): void;
   restore(): void;
+  /** 연결을 유지하면서 Redis의 응답만 차단한다 */
+  stallReplies(): void;
   close(): Promise<void>;
 }
 
@@ -15,6 +17,7 @@ export async function startTcpProxy(targetUrl: string): Promise<TcpProxy> {
   const target = new URL(targetUrl);
   const sockets = new Set<Socket>();
   let open = true;
+  let stalled = false;
 
   const server: Server = createServer((client) => {
     if (!open) {
@@ -30,7 +33,10 @@ export async function startTcpProxy(targetUrl: string): Promise<TcpProxy> {
         upstream.destroy();
       });
     }
-    client.pipe(upstream).pipe(client);
+    client.pipe(upstream);
+    upstream.on("data", (data: Buffer) => {
+      if (!stalled) client.write(data);
+    });
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const address = server.address();
@@ -49,6 +55,10 @@ export async function startTcpProxy(targetUrl: string): Promise<TcpProxy> {
     },
     restore() {
       open = true;
+      stalled = false;
+    },
+    stallReplies() {
+      stalled = true;
     },
     async close() {
       for (const socket of sockets) socket.destroy();

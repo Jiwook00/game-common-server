@@ -68,3 +68,45 @@ public=$(curl -q --silent --show-error --max-time 5 --cacert "$root_ca" -o /dev/
   -w '%{http_code}' https://localhost/public/games/no-such-game/rankings)
 test "$public" = '404'
 echo 'P6 통과: /, /play/는 정적 파일(게임 실행 파일만), /health와 공개 랭킹은 서버'
+
+# B12: 클라이언트가 제시한 주소를 바꿔도 Caddy 경유 요청은 같은 한도를 쓴다.
+game_id="rate-limit-$(openssl rand -hex 8)"
+key=$(compose "$@" exec -T server node -e '
+  fetch("http://localhost:3000/admin/games", {
+    method: "POST",
+    headers: {
+      Authorization: "Bearer " + process.env.ADMIN_TOKEN,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ id: process.argv[1], name: "CI", scoreOrder: "desc", maxScore: 10 }),
+  }).then(async (response) => {
+    if (response.status !== 201) process.exit(1);
+    process.stdout.write((await response.json()).gameKey);
+  }).catch(() => process.exit(1));
+' "$game_id")
+submit_score() {
+  curl -q --silent --show-error --max-time 5 --cacert "$root_ca" \
+    -o /dev/null -w '%{http_code} %{header_json}' \
+    -H "X-Game-Key: $key" -H "X-Forwarded-For: $2" \
+    -H 'Content-Type: application/json' \
+    --data "{\"playerId\":\"player\",\"score\":1,\"requestId\":\"$1\"}" \
+    https://localhost/scores
+}
+limit=$(compose "$@" exec -T server printenv RATE_LIMIT_PER_MINUTE)
+index=1
+while [ "$index" -le "$limit" ]; do
+  result=$(submit_score "$index" 192.0.2.1)
+  test "${result%% *}" = 201
+  index=$((index + 1))
+done
+result=$(submit_score "$index" 192.0.2.2)
+test "${result%% *}" = 429
+printf '%s\n' "$result" | grep -qi '"retry-after":\["[1-9][0-9]*"\]'
+proxy_ip=$(compose "$@" exec -T server printenv TRUSTED_PROXY_IP)
+counter=$(compose "$@" exec -T redis redis-cli --scan --pattern "gcs:rate-limit:scores:$game_id:*")
+test -n "$counter"
+client_ip=${counter#"gcs:rate-limit:scores:$game_id:"}
+test "$client_ip" != "$proxy_ip"
+test "$client_ip" != "::ffff:$proxy_ip"
+test "$client_ip" != 192.0.2.1
+echo 'B12 통과: Caddy가 보낸 실제 접속 주소를 집계하고 외부 전달 헤더는 무시한다'

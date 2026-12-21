@@ -81,7 +81,7 @@ flowchart LR
 # 1. 측정용 서버를 띄운다(로컬). 개발용 DB와 섞이지 않게 프로젝트 이름과 포트를 바꾼다
 export ADMIN_TOKEN=$(openssl rand -hex 32)
 SERVER_PORT=3100 POSTGRES_PORT=25432 REDIS_PORT=26379 \
-  docker compose -p gcs-loadtest up --build -d --wait
+  RATE_LIMIT_PER_MINUTE=100000 docker compose -p gcs-loadtest up --build -d --wait
 
 # 2. 준비 → 부하 → 검증을 한 번에 돌린다
 export BASE_URL=http://localhost:3100 \
@@ -95,6 +95,8 @@ npm run loadtest:stress                              # 한계 시험: VUS=1000 I
 RETRIES=5 npm run loadtest:stress                    # 같은 requestId로 재시도(E11)
 VUS=100 ITERATIONS=50 npm run loadtest:stress
 ```
+
+k6의 요청은 같은 IP·게임으로 집계된다. 위 로컬 부하 시험은 점수 저장 경로의 한계를 재므로 분당 한도를 높인다. 사용자 요청 제한까지 시험하려면 원하는 값으로 서버를 시작한다.
 
 결과는 `loadtest/results/{RUN_ID}/`에 남는다(커밋하지 않는다): k6 요약(`k6.txt`, `summary.json`), 단계별 표(`stages.md`, 열린 부하만), 검증 표(`verify.md`). 검증 표에서 E1·E2 항목이 하나라도 ❌이면 명령이 실패로 끝난다. 열린 부하는 한계를 넘긴 단계의 실패를 일부러 보므로 "보낸 요청 수 = DB 기록 수" 항목은 참고로만 적고, 그 판정은 단계별 표가 한다. 단계 하나를 넘기면 끝나는 데 `단계 수 × (단계 시간 + 쉬는 시간)`이 걸리므로 처음엔 `RATES`를 줄여 돌려 본다.
 
