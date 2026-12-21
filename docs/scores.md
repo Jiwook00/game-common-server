@@ -27,6 +27,8 @@
 
 응답은 저장된 기록(`playerId`, `requestId`, `score`, `metadata`, `createdAt`)이다. 규칙을 어기면 400이다. 같은 `requestId`를 다른 플레이어·점수·메타데이터로 다시 쓰면 409이고 처음 기록은 그대로 남는다.
 
+접속 IP와 게임별로 기본 60초에 120회까지 제출할 수 있다. 한도를 넘기면 429와 남은 초를 담은 `Retry-After`를 받는다. 다시 보낼 때는 같은 `requestId`를 쓴다. [점수 제출 요청 제한 결정](decisions/014-점수-제출-요청-제한.md)
+
 ## 랭킹 조회
 
 플레이어별 최고점 하나로 순위를 매긴다. 최고점은 게임의 `scoreOrder`에서 앞선 기록이다(`desc`는 높은 점수, `asc`는 낮은 점수). 동점이면 먼저 기록한 쪽이 앞서고 순위는 겹치지 않는다. `limit`은 기본 10, 1~100이다.
@@ -76,21 +78,26 @@ sequenceDiagram
     alt 키 누락, 오류 또는 폐기
         API-->>Game: 401
     else 유효한 키
-        API->>API: 형식 검증, score ≤ maxScore, metadata ≤ 1,024바이트
-        alt 검증 실패
-            API-->>Game: 400
-        else 통과
-            API->>DB: INSERT … ON CONFLICT (game_id, request_id) DO NOTHING
-            alt 새 기록
-                DB-->>API: 점수 기록 커밋
-                API->>Redis: 이전 기록 ID가 맞으면 최고점과 버전 갱신
-                API-->>Game: 201과 저장된 기록
-            else 같은 요청 ID가 이미 있음
-                API->>DB: 처음 기록 조회
-                alt 플레이어·점수·메타데이터가 같음
-                    API-->>Game: 200과 처음 기록
-                else 내용이 다름
-                    API-->>Game: 409
+        API->>Redis: 접속 IP와 게임별 요청 수 증가
+        alt 한도 초과
+            API-->>Game: 429와 Retry-After
+        else 한도 이하 또는 Redis 장애
+            API->>API: 형식 검증, score ≤ maxScore, metadata ≤ 1,024바이트
+            alt 검증 실패
+                API-->>Game: 400
+            else 통과
+                API->>DB: INSERT … ON CONFLICT (game_id, request_id) DO NOTHING
+                alt 새 기록
+                    DB-->>API: 점수 기록 커밋
+                    API->>Redis: 이전 기록 ID가 맞으면 최고점과 버전 갱신
+                    API-->>Game: 201과 저장된 기록
+                else 같은 요청 ID가 이미 있음
+                    API->>DB: 처음 기록 조회
+                    alt 플레이어·점수·메타데이터가 같음
+                        API-->>Game: 200과 처음 기록
+                    else 내용이 다름
+                        API-->>Game: 409
+                    end
                 end
             end
         end

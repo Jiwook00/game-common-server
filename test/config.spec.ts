@@ -11,6 +11,7 @@ describe("H6 설정 검증", () => {
     expect(loadConfig(valid)).toEqual({
       port: 3000,
       dbPoolMax: 10,
+      rateLimitPerMinute: 120,
       databaseUrl: valid.DATABASE_URL,
       redisUrl: valid.REDIS_URL,
     });
@@ -58,6 +59,34 @@ describe("H6 설정 검증", () => {
     expect(() => loadConfig({ ...valid, [name]: value })).toThrow(
       new RegExp(name),
     );
+  });
+
+  it("B9 분당 한도는 양의 정수만 받는다", () => {
+    expect(
+      loadConfig({ ...valid, RATE_LIMIT_PER_MINUTE: "2" }).rateLimitPerMinute,
+    ).toBe(2);
+    for (const value of ["", "0", "1.5", "many"]) {
+      expect(() =>
+        loadConfig({ ...valid, RATE_LIMIT_PER_MINUTE: value }),
+      ).toThrow(/RATE_LIMIT_PER_MINUTE/);
+    }
+  });
+
+  it("B12 신뢰 프록시는 단일 IP만 받는다", () => {
+    expect(
+      loadConfig({ ...valid, TRUSTED_PROXY_IP: "192.0.2.1" }).trustedProxyIp,
+    ).toBe("192.0.2.1");
+    for (const value of [
+      "true",
+      "1",
+      "loopback",
+      "192.0.2.0/24",
+      "192.0.2.1,192.0.2.2",
+    ]) {
+      expect(() => loadConfig({ ...valid, TRUSTED_PROXY_IP: value })).toThrow(
+        /TRUSTED_PROXY_IP/,
+      );
+    }
   });
 
   it("A5 ADMIN_TOKEN 형식이 잘못되면 토큰 원문 없이 오류를 알린다", () => {

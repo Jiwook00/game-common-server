@@ -14,6 +14,10 @@ import {
   GameKeyGuard,
   GameOriginGuard,
 } from "../games/game-key.guard";
+import {
+  GameRateLimitGuard,
+  RateLimit,
+} from "../rate-limit/game-rate-limit.guard";
 import { GamePreflight } from "./game-preflight";
 import { parseScoreSubmission, type ScoreSubmission } from "./score";
 import { ScoresService, type StoredScore } from "./scores.service";
@@ -27,7 +31,8 @@ export class ScoresController {
 
   /** 새 기록은 201, 같은 요청 ID의 재전송은 처음 기록을 200으로 돌려준다 */
   @Post()
-  @UseGuards(GameKeyGuard, GameOriginGuard)
+  @UseGuards(GameKeyGuard, GameOriginGuard, GameRateLimitGuard)
+  @RateLimit("scores")
   @Header("Cache-Control", "no-store")
   async submit(
     @CurrentGame() game: Game,
