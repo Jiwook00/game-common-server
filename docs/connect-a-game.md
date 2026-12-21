@@ -46,11 +46,14 @@ curl -s -X POST localhost:3000/admin/games \
     "name": "반응 속도 게임",
     "scoreOrder": "asc",
     "maxScore": 10000,
-    "allowedOrigins": ["http://localhost:8080"]
+    "allowedOrigins": ["http://localhost:8080"],
+    "sessionMinMs": 3000
   }'
 ```
 
 응답의 `gameKey`(`gcs_…`)는 이때 한 번만 보인다. 잃어버렸다면 `POST /admin/games/reaction/key`로 다시 발급한다.
+
+`sessionMinMs`는 판 시작 토큰을 켠다. 샘플 게임은 3라운드(라운드마다 1.2초 이상 기다림)라서 3000이다. 샘플 게임 클라이언트가 판을 시작하고 그 토큰으로 점수를 내므로 서버를 `SESSION_TOKEN_SECRET`(`openssl rand -hex 32`)과 함께 띄운다. 토큰이 필요 없는 게임은 이 줄을 빼면 지금처럼 동작한다([점수 제출과 랭킹](scores.md#판-시작-토큰)).
 
 허용 출처는 `http://localhost:8080`처럼 스킴·호스트·포트만 쓴다. 끝의 `/`, 경로, 와일드카드는 400이다. `localhost`와 `127.0.0.1`은 다른 출처이므로 브라우저 주소창에 칠 주소와 똑같이 쓴다.
 
@@ -158,11 +161,11 @@ curl -s -X PATCH localhost:3000/admin/games/reaction/allowed-origins \
 
 1. 1단계의 `id`, `name`, `scoreOrder`(높을수록 1등이면 `desc`), `maxScore`, `allowedOrigins`를 그 게임에 맞게 바꿔 등록한다.
 2. `gcs-client.js`를 게임에 복사하고 받은 키와 서버 주소를 넣는다.
-3. 게임이 끝나는 곳에서 `submitScore`, 랭킹 화면에서 `getRankings`를 부른다.
+3. 게임이 끝나는 곳에서 `submitScore`, 랭킹 화면에서 `getRankings`를 부른다. 판 시작 토큰을 켜는 게임(`sessionMinMs`)은 판을 시작할 때 `startSession`을 부르고, 점수를 낼 때 그 `sessionToken`과 `sessionId`(`requestId`)를 함께 넘긴다.
 
 서버 코드와 서버 설정은 그대로다. 게임이 서버가 아닌 곳(게임 서버, CLI)에서 부를 때는 `Origin`이 없으므로 `allowedOrigins`가 필요 없다.
 
 ## 알아 둘 것
 
-- 브라우저에 넣은 게임 키는 사용자가 볼 수 있다. 키는 "어느 게임인지"를 알릴 뿐 점수가 진짜인지는 보증하지 않는다. 점수 진위와 요청 횟수 제한은 이 데모의 범위 밖이다([결정 기록 007](decisions/007-게임별-허용-출처.md)).
+- 브라우저에 넣은 게임 키는 사용자가 볼 수 있다. 키는 "어느 게임인지"를 알릴 뿐 점수가 진짜인지는 보증하지 않는다. 키만으로 점수를 내지 못하게 하려면 판 시작 토큰을 켠다([결정 기록 015](decisions/015-판-시작-토큰.md)). 켜도 키를 아는 사람이 판을 시작하고 기다린 뒤 범위 안의 가짜 점수를 내는 것은 막지 못한다.
 - `config.js`는 `.gitignore`에 있다. 운영 키를 저장소에 올리지 않는다.

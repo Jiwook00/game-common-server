@@ -54,11 +54,13 @@ git clone https://github.com/Jiwook00/game-common-server.git
 cd game-common-server
 ```
 
-다음 명령은 현재 디렉터리에 권한이 `600`인 `.env`를 만든다. 비밀번호와 관리자 토큰에는 각각 새로 생성한 32바이트 난수를 16진수로 넣는다. 기존 `.env`가 있으면 파일 생성을 거절한다.
+다음 명령은 현재 디렉터리에 권한이 `600`인 `.env`를 만든다. 비밀번호, 관리자 토큰, 판 시작 토큰 서명 비밀키([결정 015](decisions/015-판-시작-토큰.md))에는 각각 새로 생성한 32바이트 난수를 16진수로 넣는다. 기존 `.env`가 있으면 파일 생성을 거절한다.
 
 ```sh
-(set -euC; umask 077; db_password=$(openssl rand -hex 32); admin_token=$(openssl rand -hex 32); printf 'DEPLOY_DOMAIN=game-server.dwook.co\nPOSTGRES_PASSWORD=%s\nADMIN_TOKEN=%s\n' "$db_password" "$admin_token" > .env)
+(set -euC; umask 077; db_password=$(openssl rand -hex 32); admin_token=$(openssl rand -hex 32); session_secret=$(openssl rand -hex 32); printf 'DEPLOY_DOMAIN=game-server.dwook.co\nPOSTGRES_PASSWORD=%s\nADMIN_TOKEN=%s\nSESSION_TOKEN_SECRET=%s\n' "$db_password" "$admin_token" "$session_secret" > .env)
 ```
+
+이미 `.env`가 있는 서버는 `SESSION_TOKEN_SECRET=$(openssl rand -hex 32)` 줄을 직접 추가하고 서버를 다시 만든다. 값이 없어도 서버는 뜨지만 판 시작 토큰을 켠 게임의 시작·제출은 503이다. 이미 등록한 반응 속도 게임은 `PATCH /admin/games/reaction/session`에 `{"sessionMinMs":3000}`을 보내 켠다([게임 등록](game-registration.md#판-시작-토큰-켜기)).
 
 PostgreSQL은 새 볼륨을 초기화할 때 이 비밀번호를 적용한다. 운영 중 비밀번호를 바꾸려면 PostgreSQL 역할의 비밀번호와 `.env`를 같이 갱신해야 한다. 평소 재배포에는 기존 `.env`를 그대로 쓴다. 구성을 확인할 때는 값이 출력되지 않는 `config --quiet`를 사용한다.
 
@@ -117,7 +119,7 @@ if [ -e "$config" ]; then echo "$config 가 이미 있다. 아래 복구 명령�
 admin_token=$(sed -n 's/^ADMIN_TOKEN=//p' .env)
 response=$(curl -fsS -X POST https://game-server.dwook.co/admin/games \
   -H "Authorization: Bearer $admin_token" -H 'Content-Type: application/json' \
-  -d '{"id":"reaction","name":"반응 속도 게임","scoreOrder":"asc","maxScore":10000,"allowedOrigins":["https://game-server.dwook.co"]}')
+  -d '{"id":"reaction","name":"반응 속도 게임","scoreOrder":"asc","maxScore":10000,"allowedOrigins":["https://game-server.dwook.co"],"sessionMinMs":3000}')
 game_key=$(printf '%s' "$response" | python3 -c 'import json, sys; print(json.load(sys.stdin)["gameKey"])')
 printf 'export default {\n  baseUrl: "https://game-server.dwook.co",\n  gameKey: "%s",\n};\n' "$game_key" > "$config.tmp"
 mv "$config.tmp" "$config")
