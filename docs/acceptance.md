@@ -25,6 +25,7 @@ PostgreSQL·Redis에 붙는 테스트는 `npm run check`에서 자동으로 돈�
 | H      | 저장소 뼈대         | 자동(Vitest, CI `compose`)                            | #2          |
 | P      | 첫 화면과 공개 랭킹 | 자동(Vitest, PostgreSQL·Redis, CI `compose`)          | #31         |
 | S      | 판 시작 토큰        | 자동(Vitest, PostgreSQL·Redis)                        | #36         |
+| M      | 점수 표시와 숨김    | 자동(Vitest, PostgreSQL·Redis)                        | #37         |
 
 ## A. 게임 등록과 키 발급
 
@@ -138,6 +139,15 @@ PostgreSQL·Redis에 붙는 테스트는 `npm run check`에서 자동으로 돈�
 | S8  | `SESSION_TOKEN_SECRET`이 없는 서버에서 켠 게임이 시작·제출한다           | 둘 다 503이고 기록하지 않는다. 끈 게임은 영향이 없다. 값이 있으면 32~128자 영문·숫자·`_`·`-`여야 하고 아니면 서버가 뜨지 않는다                                                                         | `test/sessions.spec.ts`, `test/config.spec.ts` |
 | S9  | 게임을 등록하거나 관리자 API로 `sessionMinMs`를 바꾼다                   | 1~3,600,000의 정수이거나 `null`이고 그 밖은 400이다. 관리자 토큰이 없으면 401이다. 바꾼 값은 캐시가 남아 있어도 다음 요청부터 적용한다                                                                  | `test/sessions.spec.ts`, `test/games.spec.ts`  |
 | S10 | 샘플 게임 클라이언트가 판 시작 → 제출 흐름으로 점수를 올린다             | `startSession` 뒤 `submitScore({ sessionToken })`이 기록된다. 끈 게임에서는 `startSession`이 404 `GameServerError`다                                                                                    | `test/sample-game-client.spec.ts`              |
+
+## M. 점수 표시와 숨김
+
+- M1 관리자 목록은 판 시작 토큰을 켠 게임에서 기준보다 짧게 걸린 기록과, 상한의 설정 비율 이상인 기록을 보여 준다. 표시된 점수도 제출과 랭킹에 반영된다. 토큰을 끄면 비율만 적용한다.
+- M2 숨기면 Top N, 내 순위, 공개 랭킹에서 빠지고 원본은 남는다. Redis가 비었거나 뒤처져도 같은 결과다.
+- M3 숨김을 되돌리면 랭킹에 다시 반영된다.
+- M4 설정·목록·숨기기·되돌리기는 관리자 토큰이 있어야 한다.
+
+확인: `test/score-moderation.spec.ts`, [결정 016](decisions/016-점수-표시와-숨김.md).
 
 ## H. 저장소 뼈대
 

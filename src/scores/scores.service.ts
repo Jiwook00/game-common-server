@@ -5,7 +5,7 @@ import { DATABASE, type Database } from "../db/database.module";
 import { scores } from "../db/schema";
 import type { Game } from "../games/game";
 import { RankingCache } from "./ranking-cache";
-import { latestRecordId } from "./ranking-records";
+import { revisionFrom } from "./ranking-records";
 import type { ScoreSubmission } from "./score";
 
 const scoreFields = {
@@ -56,7 +56,7 @@ export class ScoresService {
       }
     >(sql`
       WITH locked AS (
-        SELECT id, last_score_id FROM games WHERE id = ${game.id} FOR NO KEY UPDATE
+        SELECT id, last_score_id, moderation_revision FROM games WHERE id = ${game.id} FOR NO KEY UPDATE
       ), recorded AS (
         INSERT INTO scores (game_id, player_id, request_id, score, metadata, session_started_at)
         SELECT id, ${submission.playerId}, ${submission.requestId}, ${submission.score}, ${metadata}::jsonb,
@@ -69,7 +69,7 @@ export class ScoresService {
       SET last_score_id = recorded.id
       FROM locked, recorded
       WHERE games.id = locked.id
-      RETURNING COALESCE(locked.last_score_id::text, ${latestRecordId(game.id)}) AS previous,
+      RETURNING ${revisionFrom(game.id, sql`locked.last_score_id`, sql`locked.moderation_revision`)} AS previous,
                 recorded.id::text, recorded.player_id AS "playerId",
                 recorded.request_id AS "requestId", recorded.score,
                 recorded.metadata, recorded.created_at AS "createdAt"

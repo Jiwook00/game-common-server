@@ -1,8 +1,9 @@
 import { Inject, Injectable, NotFoundException } from "@nestjs/common";
-import { desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
 import { DATABASE, type Database } from "../db/database.module";
 import { gamePublicRankings, games, scores } from "../db/schema";
 import { gameFields, isGameId, type Game } from "../games/game";
+import { visibleRecord } from "../scores/ranking-records";
 import { RankingsService } from "../scores/rankings.service";
 import { displayName, type PublicRankingSettings } from "./public-ranking";
 
@@ -29,7 +30,7 @@ export class PublicRankingsService {
     const lastRecordAt = this.db
       .select({ createdAt: scores.createdAt })
       .from(scores)
-      .where(eq(scores.gameId, games.id))
+      .where(and(eq(scores.gameId, games.id), visibleRecord(sql`${scores.id}`)))
       .orderBy(desc(scores.id))
       .limit(1);
     const [found] = await this.db

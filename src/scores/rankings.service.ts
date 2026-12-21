@@ -57,8 +57,11 @@ export class RankingsService {
           this.cache.read(game.id, revision, query),
         );
         if (cached === undefined) break;
-        if (cached.status === "hit")
-          return await this.rankedEntries(game.id, query, cached.ranks);
+        if (cached.status === "hit") {
+          const ranks = await this.rankedEntries(game.id, query, cached.ranks);
+          if (ranks !== undefined) return ranks;
+          break;
+        }
         // 따라잡기 도중 더 최신 기록이 커밋됐을 수 있어 한 번 더 따라잡는다.
         if (attempt === MAX_REFRESH) break;
         const refreshed = await this.readRedis(game.id, () =>
@@ -75,6 +78,15 @@ export class RankingsService {
       }
       throw error;
     }
+  }
+
+  async refreshAfterModeration(game: Game): Promise<void> {
+    if (!this.cache.ready) return;
+    await this.readRedis(game.id, async () => {
+      // 이미 시작한 작업은 숨김 변경 전의 스냅샷을 읽었을 수 있다.
+      await this.refreshing.get(game.id);
+      await this.refresh(game);
+    });
   }
 
   private async readRedis<T>(
@@ -112,6 +124,7 @@ export class RankingsService {
     if (from !== null) {
       const gap = await this.readGap(game, from);
       if (
+        !gap.requiresRebuild &&
         gap.records.length <= CATCH_UP_LIMIT &&
         (await this.cache.catchUp(game, from, gap.revision, gap.records))
       )
@@ -134,15 +147,23 @@ export class RankingsService {
   private async readGap(game: Game, from: string) {
     const { rows } = await this.db.execute<{
       revision: string;
+      requiresRebuild: boolean;
       id: string | null;
       playerId: string;
       score: number;
     }>(sql`
-      SELECT revision, gap.id::text, gap.player_id AS "playerId", gap.score
-      FROM (SELECT ${rankingRevision(game.id)} AS revision) version
-      LEFT JOIN LATERAL (${recordsAfter(game.id, from, sql`version.revision::bigint`, CATCH_UP_LIMIT + 1)}) gap ON true
+      SELECT revision, "requiresRebuild", gap.id::text, gap.player_id AS "playerId", gap.score
+      FROM (
+        SELECT ${rankingRevision(game.id)} AS revision,
+               COALESCE(moderation_revision > ${from}::bigint, false) AS "requiresRebuild"
+        FROM games WHERE id = ${game.id}
+      ) version
+      LEFT JOIN LATERAL (
+        SELECT * FROM (${recordsAfter(game.id, from, sql`version.revision::bigint`, CATCH_UP_LIMIT + 1)}) pending
+        WHERE NOT version."requiresRebuild"
+      ) gap ON true
     `);
-    return toSnapshot(rows);
+    return { ...toSnapshot(rows), requiresRebuild: rows[0]?.requiresRebuild };
   }
 
   async rebuild(game: Game): Promise<string> {
@@ -169,9 +190,11 @@ export class RankingsService {
     gameId: string,
     query: RankingQuery,
     [top, me, rank]: [string[], string, number],
-  ): Promise<Rankings> {
+  ): Promise<Rankings | undefined> {
     const ids = [...new Set(me ? [...top, me] : top)];
     const entries = await this.readEntries(gameId, ids);
+    // Redis를 읽은 뒤 숨김이 커밋된 경우 DB에서 순위 전체를 다시 읽는다.
+    if (entries.size !== ids.length) return undefined;
     const rankings = top.map((id, index) => ranked(id, index + 1));
     return query.playerId === undefined
       ? { rankings }

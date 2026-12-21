@@ -6,7 +6,7 @@ import { REDIS } from "../redis/redis.module";
 import type { RankingQuery } from "./ranking";
 
 // 플레이어 ID에 느낌표가 들어올 수 없어 같은 Hash에 버전을 저장한다.
-// revision은 Redis가 빠짐없이 반영한 마지막 기록 ID다.
+// revision은 Redis가 빠짐없이 반영한 마지막 점수 제출 또는 숨김 변경 버전이다.
 const state = `
   local order, players = KEYS[1], KEYS[2]
   local revision = redis.call('HGET', players, '!revision')

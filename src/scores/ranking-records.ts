@@ -14,11 +14,22 @@ export function latestRecordId(gameId: string) {
 }
 
 export function rankingRevision(gameId: string) {
-  // 이전 버전에서 쓴 게임은 첫 새 기록을 넣기 전까지 원본에서 읽는다.
-  return sql`COALESCE(
-    (SELECT last_score_id::text FROM games WHERE id = ${gameId}),
-    ${latestRecordId(gameId)}
-  )`;
+  return sql`COALESCE((
+    SELECT ${revisionFrom(gameId, sql`last_score_id`, sql`moderation_revision`)}
+    FROM games WHERE id = ${gameId}
+  ), '0')`;
+}
+
+export function revisionFrom(
+  gameId: string,
+  lastScoreId: SQL,
+  moderation: SQL,
+) {
+  return sql`GREATEST(COALESCE(${lastScoreId}, ${latestRecordId(gameId)}::bigint), ${moderation})::text`;
+}
+
+export function visibleRecord(id: SQL) {
+  return sql`NOT EXISTS (SELECT 1 FROM hidden_scores WHERE score_id = ${id})`;
 }
 
 export async function readRankingRevision(
@@ -52,7 +63,7 @@ export function bestRecords(game: Game) {
   const direction = sql.raw(game.scoreOrder === "asc" ? "ASC" : "DESC");
   return sql`
     SELECT DISTINCT ON (player_id) id, player_id, score, metadata
-    FROM scores WHERE game_id = ${game.id}
+    FROM scores WHERE game_id = ${game.id} AND ${visibleRecord(sql`scores.id`)}
     ORDER BY player_id, score ${direction}, id
   `;
 }
@@ -70,6 +81,6 @@ export function rankedRecordEntries(gameId: string, ids: string[]) {
       SELECT id, game_id, player_id, score, metadata
       FROM scores WHERE id = wanted.id OFFSET 0
     ) record
-    WHERE record.game_id = ${gameId}
+    WHERE record.game_id = ${gameId} AND ${visibleRecord(sql`record.id`)}
   `;
 }

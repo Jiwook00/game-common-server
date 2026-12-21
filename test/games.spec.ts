@@ -107,6 +107,9 @@ describe("게임 등록과 키 발급, 브라우저 연결", () => {
           allowed_origins: [],
           last_score_id: null,
           session_min_ms: null,
+          moderation_revision: null,
+          flag_min_duration_ms: null,
+          flag_max_score_percent: null,
           key_hash: createHash("sha256").update(key).digest("hex"),
         },
       ]);
