@@ -10,9 +10,12 @@ export interface AppConfig {
   rateLimitPerMinute: number;
   trustedProxyIp?: string;
   adminToken?: string;
+  /** 판 시작 토큰 서명 비밀키. 없으면 토큰을 켠 게임의 시작·제출이 503이다 */
+  sessionTokenSecret?: string;
 }
 
 export const ADMIN_TOKEN_PATTERN = /^[A-Za-z0-9_-]{32,128}$/;
+export const SESSION_TOKEN_SECRET_PATTERN = /^[A-Za-z0-9_-]{32,128}$/;
 
 export class ConfigError extends Error {
   constructor(problems: string[]) {
@@ -87,6 +90,16 @@ export function loadConfig(env: Env): AppConfig {
     );
   }
 
+  const sessionTokenSecret = env["SESSION_TOKEN_SECRET"] || undefined;
+  if (
+    sessionTokenSecret !== undefined &&
+    !SESSION_TOKEN_SECRET_PATTERN.test(sessionTokenSecret)
+  ) {
+    problems.push(
+      "SESSION_TOKEN_SECRET은 영문자, 숫자, _ 또는 -로 이루어진 32~128자여야 한다",
+    );
+  }
+
   if (problems.length > 0) throw new ConfigError(problems);
   const config: AppConfig = {
     port,
@@ -97,5 +110,8 @@ export function loadConfig(env: Env): AppConfig {
   };
   if (trustedProxyIp !== undefined) config.trustedProxyIp = trustedProxyIp;
   if (adminToken !== undefined) config.adminToken = adminToken;
+  if (sessionTokenSecret !== undefined) {
+    config.sessionTokenSecret = sessionTokenSecret;
+  }
   return config;
 }

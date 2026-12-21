@@ -172,6 +172,7 @@ function isGame(value: unknown): value is Game {
     (game["scoreOrder"] === "asc" || game["scoreOrder"] === "desc") &&
     typeof game["maxScore"] === "number" &&
     Array.isArray(game["allowedOrigins"]) &&
-    game["allowedOrigins"].every((origin) => typeof origin === "string")
+    game["allowedOrigins"].every((origin) => typeof origin === "string") &&
+    (game["sessionMinMs"] === null || typeof game["sessionMinMs"] === "number")
   );
 }

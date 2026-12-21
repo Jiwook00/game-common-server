@@ -49,6 +49,7 @@ services:
       RATE_LIMIT_PER_MINUTE: "${RATE_LIMIT_PER_MINUTE:-120}"
       TRUSTED_PROXY_IP: *caddy-ip
       ADMIN_TOKEN: ${ADMIN_TOKEN:?ADMIN_TOKEN을 .env에 설정하세요}
+      SESSION_TOKEN_SECRET: ${SESSION_TOKEN_SECRET:-}
     depends_on:
       postgres:
         condition: service_healthy

@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Delete,
@@ -13,7 +14,7 @@ import {
 import { AdminTokenGuard } from "./admin-token.guard";
 import { parseAllowedOriginsUpdate } from "./allowed-origins";
 import { CurrentGame, GameKeyGuard } from "./game-key.guard";
-import { parseGame, type Game } from "./game";
+import { parseGame, parseSessionMinMs, type Game } from "./game";
 import { GamesService } from "./games.service";
 
 @Controller("admin/games")
@@ -38,6 +39,25 @@ export class AdminGamesController {
     @Body() body: unknown,
   ): Promise<Game> {
     return this.games.updateAllowedOrigins(id, parseAllowedOriginsUpdate(body));
+  }
+
+  /** 판 시작 토큰을 켜고 끈다. `{"sessionMinMs": 3000}`은 켜고 `null`은 끈다 */
+  @Patch(":gameId/session")
+  updateSession(
+    @Param("gameId") id: string,
+    @Body() body: unknown,
+  ): Promise<Game> {
+    if (
+      typeof body !== "object" ||
+      body === null ||
+      !("sessionMinMs" in body)
+    ) {
+      throw new BadRequestException("sessionMinMs를 보내야 한다");
+    }
+    return this.games.updateSessionMinMs(
+      id,
+      parseSessionMinMs(body.sessionMinMs),
+    );
   }
 
   @Post(":gameId/key")

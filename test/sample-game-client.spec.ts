@@ -18,6 +18,7 @@ import { redisUrl } from "./support/services";
 import { createTestDatabase, type TestDatabase } from "./support/test-database";
 
 const adminToken = randomBytes(32).toString("hex");
+const sessionSecret = randomBytes(32).toString("hex");
 
 describe("D8 샘플 게임 클라이언트", () => {
   let database: TestDatabase | undefined;
@@ -36,6 +37,7 @@ describe("D8 샘플 게임 클라이언트", () => {
             DATABASE_URL: database.url,
             REDIS_URL: redisUrl,
             ADMIN_TOKEN: adminToken,
+            SESSION_TOKEN_SECRET: sessionSecret,
           }),
         ),
       ],
@@ -205,5 +207,50 @@ describe("D8 샘플 게임 클라이언트", () => {
     releaseOld?.();
     expect(await oldSend).toMatchObject({ ok: true, latest: false });
     expect(outbox.pending).toBe(newer);
+  });
+
+  it("S10 클라이언트가 판 시작 → 제출 흐름으로 점수를 올리고, 끈 게임의 시작은 404다", async () => {
+    const client = createGameClient({ baseUrl, gameKey });
+    // 끈 게임: 시작 요청은 404이고 지금처럼 requestId로 제출한다
+    await expect(client.startSession()).rejects.toMatchObject({
+      name: "GameServerError",
+      status: 404,
+    });
+
+    await fetch(`${baseUrl}/admin/games/${gameId}/session`, {
+      method: "PATCH",
+      headers: {
+        Authorization: `Bearer ${adminToken}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ sessionMinMs: 1 }),
+    }).then((response) => {
+      expect(response.status).toBe(200);
+    });
+
+    const session = await client.startSession();
+    expect(session.sessionId).toEqual(expect.any(String));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const saved = await client.submitScore({
+      playerId: "p1",
+      score: 250,
+      sessionToken: session.sessionToken,
+      requestId: session.sessionId,
+    });
+    expect(saved.requestId).toBe(session.sessionId);
+    // 같은 판을 다시 보내도 기록은 하나다
+    const again = await client.submitScore({
+      playerId: "p1",
+      score: 250,
+      sessionToken: session.sessionToken,
+      requestId: session.sessionId,
+    });
+    expect(again).toEqual(saved);
+    expect((await client.getRankings()).rankings).toHaveLength(1);
+
+    // 토큰 없이는 거절된다
+    await expect(
+      client.submitScore({ playerId: "p1", score: 250 }),
+    ).rejects.toMatchObject({ status: 400 });
   });
 });

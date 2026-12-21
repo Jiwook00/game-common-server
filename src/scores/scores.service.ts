@@ -58,8 +58,9 @@ export class ScoresService {
       WITH locked AS (
         SELECT id, last_score_id FROM games WHERE id = ${game.id} FOR NO KEY UPDATE
       ), recorded AS (
-        INSERT INTO scores (game_id, player_id, request_id, score, metadata)
-        SELECT id, ${submission.playerId}, ${submission.requestId}, ${submission.score}, ${metadata}::jsonb
+        INSERT INTO scores (game_id, player_id, request_id, score, metadata, session_started_at)
+        SELECT id, ${submission.playerId}, ${submission.requestId}, ${submission.score}, ${metadata}::jsonb,
+               ${submission.sessionStartedAt?.toISOString() ?? null}::timestamptz
         FROM locked
         ON CONFLICT (game_id, request_id) DO NOTHING
         RETURNING id, player_id, request_id, score, metadata, created_at

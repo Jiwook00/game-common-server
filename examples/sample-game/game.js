@@ -18,6 +18,12 @@ const boardNote = must("board-note");
 
 /** @type {ReturnType<typeof createGameClient> | undefined} */
 let client;
+/**
+ * 첫 라운드에 시작한 판. 판 시작 토큰을 쓰지 않는 게임이면 서버가 404를 줘 undefined가 되고,
+ * 그때는 예전처럼 토큰 없이 제출한다
+ * @type {Promise<{ sessionToken: string, sessionId: string } | undefined> | undefined}
+ */
+let sessionStart;
 /** @type {number[]} */
 let times = [];
 /** @type {"ready" | "waiting" | "go"} */
@@ -86,6 +92,10 @@ function start() {
   if (!playerInput.reportValidity()) return;
   remember("player", playerInput.value);
   outbox.clear();
+  // 판은 첫 라운드에서 시작한다. 라운드를 다시 하는 것은 같은 판이다
+  if (times.length === 0) {
+    sessionStart = client?.startSession().catch(() => undefined);
+  }
   retryButton.hidden = true;
   setStatus("");
   setState("waiting", "초록색이 되면 누르세요");
@@ -103,8 +113,12 @@ async function finish() {
   const average = Math.round(
     times.reduce((sum, time) => sum + time, 0) / ROUNDS,
   );
+  const session = await sessionStart;
   // 플레이어 이름까지 여기서 확정한다. 재시도는 이 본문을 그대로 보낸다
   outbox.hold({
+    ...(session === undefined
+      ? {}
+      : { sessionToken: session.sessionToken, requestId: session.sessionId }),
     playerId: playerInput.value,
     score: Math.min(average, MAX_SCORE),
     metadata: { rounds: [...times] },

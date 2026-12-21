@@ -7,6 +7,7 @@ import { HealthModule } from "./health/health.module";
 import { PublicRankingsModule } from "./public-rankings/public-rankings.module";
 import { RedisModule } from "./redis/redis.module";
 import { ScoresModule } from "./scores/scores.module";
+import { SessionsModule } from "./sessions/sessions.module";
 
 @Module({})
 export class AppModule {
@@ -21,6 +22,7 @@ export class AppModule {
         HealthModule,
         GamesModule,
         ScoresModule,
+        SessionsModule,
         PublicRankingsModule,
       ],
     };
