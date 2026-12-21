@@ -57,6 +57,13 @@
       "when": 1797225672583,
       "tag": "0007_public_rankings_name_key",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1797836082375,
+      "tag": "0008_session_tokens",
+      "breakpoints": true
     }
   ]
 }

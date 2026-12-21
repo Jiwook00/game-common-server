@@ -98,4 +98,17 @@ describe("H6 설정 검증", () => {
       /too short/,
     );
   });
+
+  it("S8 SESSION_TOKEN_SECRET은 없어도 되고, 있으면 형식을 지켜야 한다", () => {
+    expect(loadConfig(valid).sessionTokenSecret).toBeUndefined();
+    const secret = "a1".repeat(16);
+    expect(
+      loadConfig({ ...valid, SESSION_TOKEN_SECRET: secret }).sessionTokenSecret,
+    ).toBe(secret);
+    for (const value of ["short", "a".repeat(129), `${"a".repeat(31)}!`]) {
+      expect(() =>
+        loadConfig({ ...valid, SESSION_TOKEN_SECRET: value }),
+      ).toThrow(/SESSION_TOKEN_SECRET/);
+    }
+  });
 });

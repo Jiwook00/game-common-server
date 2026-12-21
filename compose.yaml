@@ -36,6 +36,7 @@ services:
       REDIS_URL: redis://redis:6379
       RATE_LIMIT_PER_MINUTE: "${RATE_LIMIT_PER_MINUTE:-120}"
       ADMIN_TOKEN: ${ADMIN_TOKEN:-}
+      SESSION_TOKEN_SECRET: ${SESSION_TOKEN_SECRET:-}
     ports:
       - "${SERVER_PORT:-3000}:3000"
     depends_on:

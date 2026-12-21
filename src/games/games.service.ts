@@ -51,6 +51,22 @@ export class GamesService {
     return updated;
   }
 
+  async updateSessionMinMs(
+    id: string,
+    sessionMinMs: number | null,
+  ): Promise<Game> {
+    if (!isGameId(id)) throw new NotFoundException("등록된 게임이 없다");
+    const [updated] = await this.db
+      .update(games)
+      .set({ sessionMinMs })
+      .where(eq(games.id, id))
+      .returning(gameFields);
+    if (updated === undefined)
+      throw new NotFoundException("등록된 게임이 없다");
+    await this.cache.invalidate();
+    return updated;
+  }
+
   async rotateKey(id: string): Promise<{ gameKey: string }> {
     const gameKey = createGameKey();
     await this.setKeyHash(id, hashCredential(gameKey).toString("hex"));

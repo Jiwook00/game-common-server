@@ -33,6 +33,7 @@ const game: Game = {
   scoreOrder: "desc",
   maxScore: 100,
   allowedOrigins: [origin],
+  sessionMinMs: null,
 };
 
 function keyHash(gameKey: string): string {

@@ -9,6 +9,7 @@
 | `PATCH /admin/games/:gameId/allowed-origins`  | `Authorization: Bearer <관리자 토큰>` | 200과 수정된 게임 설정       |
 | `POST /admin/games/:gameId/key`               | `Authorization: Bearer <관리자 토큰>` | 201과 새 `gameKey`           |
 | `DELETE /admin/games/:gameId/key`             | `Authorization: Bearer <관리자 토큰>` | 204                          |
+| `PATCH /admin/games/:gameId/session`          | `Authorization: Bearer <관리자 토큰>` | 200과 수정된 게임 설정       |
 | `GET /games/:gameId`                          | `X-Game-Key: <게임 키>`               | 200과 인증된 게임의 설정     |
 | `PUT /admin/games/:gameId/public-rankings`    | `Authorization: Bearer <관리자 토큰>` | 200과 공개 설정              |
 | `DELETE /admin/games/:gameId/public-rankings` | `Authorization: Bearer <관리자 토큰>` | 204                          |
@@ -28,6 +29,10 @@
 `allowedOrigins`는 `http` 또는 `https` 스킴과 호스트, 필요한 경우 포트까지 포함한 출처 배열이다. 경로와 끝의 `/`, 쿼리, 프래그먼트, 사용자 정보, 와일드카드는 400으로 거절한다. 호스트 대소문자와 기본 포트는 브라우저가 보내는 출처 표기로 정리하고, 같은 출처는 한 번 저장한다. 등록 때 생략하면 빈 배열을 저장한다. 이전에 등록한 게임도 마이그레이션 후 빈 배열에서 시작한다.
 
 출처를 바꾸려면 `PATCH /admin/games/:gameId/allowed-origins`에 `{"allowedOrigins":["https://pizza.example"]}`처럼 전체 목록을 보낸다. 기존 목록을 교체하며 같은 게임 키로 시작하는 다음 요청부터 적용한다. 로컬에서 브라우저 게임을 열 때도 실제 개발 서버 출처를 목록에 넣는다. 빈 배열은 `Origin`을 보낸 모든 점수 제출과 랭킹 조회를 거절한다.
+
+## 판 시작 토큰 켜기
+
+`sessionMinMs`(최소 판 시간, ms)가 숫자인 게임은 점수를 낼 때 `POST /sessions`로 받은 판 시작 토큰이 필요하다([결정 015](decisions/015-판-시작-토큰.md), 흐름은 [점수 제출과 랭킹](scores.md#판-시작-토큰)). 기본은 `null`로 꺼져 있다. 등록할 때 `"sessionMinMs": 3000`처럼 주거나, 등록된 게임에 `PATCH /admin/games/:gameId/session`으로 `{"sessionMinMs": 3000}`을 보내 켠다. `{"sessionMinMs": null}`이면 끈다. 값은 1~3,600,000의 정수이고 그 밖은 400, 없는 게임은 404다. 게임 키 확인 캐시를 비워 다음 요청부터 적용한다. 서버에 `SESSION_TOKEN_SECRET`(`openssl rand -hex 32`)이 있어야 켠 게임이 동작한다.
 
 ## 첫 화면의 공개 랭킹
 

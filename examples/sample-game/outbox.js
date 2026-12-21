@@ -5,7 +5,8 @@
  * @typedef {object} ScoreEntry
  * @property {string} playerId
  * @property {number} score
- * @property {string} [requestId] 생략하면 확정할 때 만든다
+ * @property {string} [requestId] 생략하면 확정할 때 만든다. 판 시작 토큰을 쓰면 판 ID다
+ * @property {string} [sessionToken] 판 시작 토큰. 재시도에도 같은 토큰을 보낸다
  * @property {Record<string, unknown>} [metadata]
  */
 

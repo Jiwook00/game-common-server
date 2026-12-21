@@ -18,6 +18,7 @@ const game = {
   scoreOrder: "desc",
   maxScore: 100,
   allowedOrigins: [],
+  sessionMinMs: null,
 };
 const other = { ...game, id: "race", name: "레이스", scoreOrder: "asc" };
 const adminPath = "/admin/games";
@@ -105,6 +106,7 @@ describe("게임 등록과 키 발급, 브라우저 연결", () => {
           max_score: game.maxScore,
           allowed_origins: [],
           last_score_id: null,
+          session_min_ms: null,
           key_hash: createHash("sha256").update(key).digest("hex"),
         },
       ]);

@@ -17,6 +17,8 @@ export interface ScoreSubmission {
   score: number;
   /** 게임이 붙이는 부가 정보. 내용은 해석하지 않는다 */
   metadata: Record<string, unknown> | null;
+  /** 판 시작 토큰을 쓴 제출이면 판을 시작시킨 시각 */
+  sessionStartedAt: Date | null;
 }
 
 export function parseScoreSubmission(
@@ -51,6 +53,7 @@ export function parseScoreSubmission(
     requestId,
     score,
     metadata: metadata === undefined ? null : parseMetadata(metadata),
+    sessionStartedAt: null,
   };
 }
 

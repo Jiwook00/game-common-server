@@ -24,8 +24,14 @@ export const games = pgTable(
       .default(sql`'{}'::text[]`),
     keyHash: text("key_hash").unique(),
     lastScoreId: bigint("last_score_id", { mode: "bigint" }),
+    // 판 시작 토큰을 쓰는 게임의 최소 판 시간(ms). null이면 토큰을 쓰지 않는다. 결정 기록 015
+    sessionMinMs: integer("session_min_ms"),
   },
   (table) => [
+    check(
+      "games_session_min_ms",
+      sql`${table.sessionMinMs} is null or ${table.sessionMinMs} between 1 and 3600000`,
+    ),
     check("games_score_order", sql`${table.scoreOrder} in ('asc', 'desc')`),
     check("games_max_score", sql`${table.maxScore} >= 0`),
   ],
@@ -67,6 +73,8 @@ export const scores = pgTable(
     score: integer().notNull(),
     // 게임이 붙이는 부가 정보. 서버는 내용을 해석하지 않는다
     metadata: jsonb(),
+    // 판 시작 토큰을 쓴 제출이면 서버가 판을 시작시킨 시각. 걸린 시간은 created_at - 이 값이다
+    sessionStartedAt: timestamp("session_started_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
