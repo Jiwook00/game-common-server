@@ -24,6 +24,9 @@ export const games = pgTable(
       .default(sql`'{}'::text[]`),
     keyHash: text("key_hash").unique(),
     lastScoreId: bigint("last_score_id", { mode: "bigint" }),
+    moderationRevision: bigint("moderation_revision", { mode: "bigint" }),
+    flagMinDurationMs: integer("flag_min_duration_ms"),
+    flagMaxScorePercent: integer("flag_max_score_percent"),
     // 판 시작 토큰을 쓰는 게임의 최소 판 시간(ms). null이면 토큰을 쓰지 않는다. 결정 기록 015
     sessionMinMs: integer("session_min_ms"),
   },
@@ -87,3 +90,13 @@ export const scores = pgTable(
     check("scores_score", sql`${table.score} >= 0`),
   ],
 );
+
+export const hiddenScores = pgTable("hidden_scores", {
+  scoreId: bigint("score_id", { mode: "bigint" })
+    .primaryKey()
+    .references(() => scores.id),
+  reason: text().notNull(),
+  hiddenAt: timestamp("hidden_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+});
