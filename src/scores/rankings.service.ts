@@ -82,11 +82,14 @@ export class RankingsService {
 
   async refreshAfterModeration(game: Game): Promise<void> {
     if (!this.cache.ready) return;
-    await this.readRedis(game.id, async () => {
+    try {
       // 이미 시작한 작업은 숨김 변경 전의 스냅샷을 읽었을 수 있다.
       await this.refreshing.get(game.id);
       await this.refresh(game);
-    });
+    } catch {
+      // 숨김 변경은 이미 커밋됐다. 다음 조회에서 버전 차이를 보고 다시 갱신한다.
+      this.logger.warn(`숨김 변경 후 Redis 랭킹 갱신 실패 (${game.id})`);
+    }
   }
 
   private async readRedis<T>(
