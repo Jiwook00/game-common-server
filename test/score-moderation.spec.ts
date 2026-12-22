@@ -107,6 +107,41 @@ function hide(path: string, reason = "관리자 확인") {
   return admin(server.put(path)).send({ reason });
 }
 
+it("M5 작을수록 좋은 게임은 0에 가까운 점수를 표시하고 느린 점수는 표시하지 않는다", async () => {
+  const ascId = `${id}-asc`;
+  const registered = await admin(server.post("/admin/games"))
+    .send({ id: ascId, name: ascId, scoreOrder: "asc", maxScore: 100 })
+    .expect(201);
+  const ascKey = (registered.body as { gameKey: string }).gameKey;
+  try {
+    await admin(server.put(`/admin/games/${ascId}/score-flags`))
+      .send({ minDurationMs: null, maxScorePercent: 90 })
+      .expect(200);
+    for (const [playerId, score] of [
+      ["fast", 5],
+      ["edge", 10],
+      ["normal", 11],
+      ["slow", 95],
+    ] as const) {
+      await server
+        .post("/scores")
+        .set("X-Game-Key", ascKey)
+        .send({ playerId, score, requestId: randomUUID() })
+        .expect(201);
+    }
+    const listed = await admin(
+      server.get(`/admin/games/${ascId}/flagged-scores`),
+    ).expect(200);
+    expect(listed.body).toMatchObject([
+      { playerId: "edge", highScore: true },
+      { playerId: "fast", highScore: true },
+    ]);
+    expect(listed.body).toHaveLength(2);
+  } finally {
+    await clearRankingKeys(ascId);
+  }
+});
+
 it("M1 짧은 판과 상한 비율의 점수는 표시만 하고 토큰을 끄면 시간 조건을 적용하지 않는다", async () => {
   await admin(server.patch(`${base}/session`))
     .send({ sessionMinMs: 1 })
