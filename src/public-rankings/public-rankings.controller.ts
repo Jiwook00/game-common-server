@@ -11,11 +11,12 @@ import {
   UseGuards,
 } from "@nestjs/common";
 import { AdminTokenGuard } from "../games/admin-token.guard";
+import { GameParamsDto } from "../games/game.dto";
+import type { PublicRankingSettings } from "./public-ranking";
 import {
-  parsePublicLimit,
-  parsePublicRankingSettings,
-  type PublicRankingSettings,
-} from "./public-ranking";
+  PublicRankingQueryDto,
+  PublicRankingSettingsDto,
+} from "./public-ranking.dto";
 import {
   PublicRankingsService,
   type PublicRankings,
@@ -33,10 +34,10 @@ export class PublicRankingsController {
   // 공개를 끄거나 가림으로 바꾸면 다음 요청부터 적용해야 한다. 저장은 하되 매번 ETag로 다시 확인한다
   @Header("Cache-Control", "no-cache")
   get(
-    @Param("gameId") id: string,
-    @Query() query: unknown,
+    @Param() { gameId }: GameParamsDto,
+    @Query() query: PublicRankingQueryDto,
   ): Promise<PublicRankings> {
-    return this.publicRankings.read(id, parsePublicLimit(query));
+    return this.publicRankings.read(gameId, query.limit);
   }
 }
 
@@ -47,15 +48,15 @@ export class AdminPublicRankingsController {
 
   @Put(":gameId/public-rankings")
   publish(
-    @Param("gameId") id: string,
-    @Body() body: unknown,
+    @Param() { gameId }: GameParamsDto,
+    @Body() body: PublicRankingSettingsDto,
   ): Promise<PublicRankingSettings> {
-    return this.publicRankings.publish(id, parsePublicRankingSettings(body));
+    return this.publicRankings.publish(gameId, body);
   }
 
   @Delete(":gameId/public-rankings")
   @HttpCode(204)
-  unpublish(@Param("gameId") id: string): Promise<void> {
-    return this.publicRankings.unpublish(id);
+  unpublish(@Param() { gameId }: GameParamsDto): Promise<void> {
+    return this.publicRankings.unpublish(gameId);
   }
 }

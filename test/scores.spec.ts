@@ -17,6 +17,7 @@ import {
 import { REDIS } from "../src/redis/redis.module";
 import { RankingCache } from "../src/scores/ranking-cache";
 import { ScoresController } from "../src/scores/scores.controller";
+import { ScoresService } from "../src/scores/scores.service";
 import { redisUrl, unreachable } from "./support/services";
 import { startTcpProxy, type TcpProxy } from "./support/tcp-proxy";
 import { createTestDatabase, type TestDatabase } from "./support/test-database";
@@ -140,6 +141,74 @@ describe("B 점수 제출과 기록", () => {
     );
     return rows[0]?.n ?? 0;
   }
+
+  it("B2 서비스가 게임에 설정한 상한을 직접 검사한다", async () => {
+    if (app === undefined) throw new Error("테스트 앱이 시작되지 않았다");
+    const scores = app.get(ScoresService);
+    await expect(
+      scores.submit(
+        {
+          id: highId,
+          name: "피자 게임",
+          scoreOrder: "desc",
+          maxScore: 1000,
+          allowedOrigins: [],
+          sessionMinMs: null,
+        },
+        { playerId: "player", requestId: "above-max", score: 1001 },
+      ),
+    ).rejects.toMatchObject({ message: "score는 0~1000 사이의 정수여야 한다" });
+    expect(await count()).toBe(0);
+  });
+
+  it("B2 DTO가 추가 필드와 문자열 점수를 400 문자열 오류로 거절한다", async () => {
+    const input = { playerId: "player", requestId: "dto-boundary", score: 1 };
+    await submit(highKey, { ...input, extra: true }).expect(400, {
+      statusCode: 400,
+      error: "Bad Request",
+      message: "property extra should not exist",
+    });
+    await submit(highKey, { ...input, score: "1" }).expect(400, {
+      statusCode: 400,
+      error: "Bad Request",
+      message: "score는 0 이상의 정수여야 한다",
+    });
+    expect(await count()).toBe(0);
+  });
+
+  it("B6 메타데이터의 임의 JSON 키를 검증하고 그대로 보존한다", async () => {
+    const payload = `{"playerId":"player","requestId":"opaque","score":1,
+      "metadata":{"constructor":1,"prototype":{"__proto__":"value"}}}`;
+    const result = await server
+      .post("/scores")
+      .set("X-Game-Key", highKey)
+      .type("json")
+      .send(payload)
+      .expect(201);
+    expect(
+      JSON.stringify((result.body as { metadata: unknown }).metadata),
+    ).toContain(`"prototype":{"__proto__":"value"}`);
+    expect(
+      (result.body as { metadata: Record<string, unknown> }).metadata[
+        "constructor"
+      ],
+    ).toBe(1);
+
+    const invalid = payload
+      .replace("opaque", "invalid")
+      .replace('"constructor":1', '"constructor":1e400');
+    await server
+      .post("/scores")
+      .set("X-Game-Key", highKey)
+      .type("json")
+      .send(invalid)
+      .expect(400, {
+        statusCode: 400,
+        error: "Bad Request",
+        message: "metadata의 숫자가 표현할 수 있는 범위를 넘는다",
+      });
+    expect(await count()).toBe(1);
+  });
 
   let sequence = 0;
   function entry(playerId: string, score: number, extra = {}) {

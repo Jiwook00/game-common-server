@@ -1,5 +1,4 @@
 import {
-  BadRequestException,
   Body,
   Controller,
   Delete,
@@ -12,9 +11,15 @@ import {
   UseGuards,
 } from "@nestjs/common";
 import { AdminTokenGuard } from "./admin-token.guard";
-import { parseAllowedOriginsUpdate } from "./allowed-origins";
+import { normalizeOrigins } from "./allowed-origins";
+import {
+  AllowedOriginsDto,
+  GameParamsDto,
+  RegisterGameDto,
+  SessionSettingsDto,
+} from "./game.dto";
 import { CurrentGame, GameKeyGuard } from "./game-key.guard";
-import { parseGame, parseSessionMinMs, type Game } from "./game";
+import type { Game } from "./game";
 import { GamesService } from "./games.service";
 
 @Controller("admin/games")
@@ -24,8 +29,17 @@ export class AdminGamesController {
 
   @Post()
   @Header("Cache-Control", "no-store")
-  register(@Body() body: unknown): Promise<Game & { gameKey: string }> {
-    return this.games.register(parseGame(body));
+  register(@Body() body: RegisterGameDto): Promise<Game & { gameKey: string }> {
+    const { id, name, scoreOrder, maxScore, allowedOrigins, sessionMinMs } =
+      body;
+    return this.games.register({
+      id,
+      name,
+      scoreOrder,
+      maxScore,
+      allowedOrigins: normalizeOrigins(allowedOrigins),
+      sessionMinMs,
+    });
   }
 
   @Get()
@@ -35,41 +49,34 @@ export class AdminGamesController {
 
   @Patch(":gameId/allowed-origins")
   updateAllowedOrigins(
-    @Param("gameId") id: string,
-    @Body() body: unknown,
+    @Param() { gameId }: GameParamsDto,
+    @Body() body: AllowedOriginsDto,
   ): Promise<Game> {
-    return this.games.updateAllowedOrigins(id, parseAllowedOriginsUpdate(body));
+    return this.games.updateAllowedOrigins(
+      gameId,
+      normalizeOrigins(body.allowedOrigins),
+    );
   }
 
   /** 판 시작 토큰을 켜고 끈다. `{"sessionMinMs": 3000}`은 켜고 `null`은 끈다 */
   @Patch(":gameId/session")
   updateSession(
-    @Param("gameId") id: string,
-    @Body() body: unknown,
+    @Param() { gameId }: GameParamsDto,
+    @Body() body: SessionSettingsDto,
   ): Promise<Game> {
-    if (
-      typeof body !== "object" ||
-      body === null ||
-      !("sessionMinMs" in body)
-    ) {
-      throw new BadRequestException("sessionMinMs를 보내야 한다");
-    }
-    return this.games.updateSessionMinMs(
-      id,
-      parseSessionMinMs(body.sessionMinMs),
-    );
+    return this.games.updateSessionMinMs(gameId, body.sessionMinMs);
   }
 
   @Post(":gameId/key")
   @Header("Cache-Control", "no-store")
-  rotateKey(@Param("gameId") id: string): Promise<{ gameKey: string }> {
-    return this.games.rotateKey(id);
+  rotateKey(@Param() { gameId }: GameParamsDto): Promise<{ gameKey: string }> {
+    return this.games.rotateKey(gameId);
   }
 
   @Delete(":gameId/key")
   @HttpCode(204)
-  revokeKey(@Param("gameId") id: string): Promise<void> {
-    return this.games.revokeKey(id);
+  revokeKey(@Param() { gameId }: GameParamsDto): Promise<void> {
+    return this.games.revokeKey(gameId);
   }
 }
 

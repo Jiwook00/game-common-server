@@ -26,7 +26,7 @@
 | `score`     | 0 이상 게임의 `maxScore` 이하인 정수                                                                    |
 | `metadata`  | 선택. JSON 객체, 직렬화한 크기 1,024바이트 이하. 서버는 내용을 해석하지 않고 그대로 저장해 돌려준다     |
 
-응답은 저장된 기록(`playerId`, `requestId`, `score`, `metadata`, `createdAt`)이다. 규칙을 어기면 400이다. 같은 `requestId`를 다른 플레이어·점수·메타데이터로 다시 쓰면 409이고 처음 기록은 그대로 남는다.
+응답은 저장된 기록(`playerId`, `requestId`, `score`, `metadata`, `createdAt`)이다. 점수 DTO가 입력 형태를 검사하고 서비스가 게임의 점수 상한과 판 시작 토큰을 확인한다. 규칙을 어기면 400과 문자열 `message`를 돌려준다. [요청 검증 결정](decisions/017-요청-검증.md) 같은 `requestId`를 다른 플레이어·점수·메타데이터로 다시 쓰면 409이고 처음 기록은 그대로 남는다.
 
 접속 IP와 게임별로 기본 60초에 120회까지 제출할 수 있다. 한도를 넘기면 429와 남은 초를 담은 `Retry-After`를 받는다. 다시 보낼 때는 같은 `requestId`를 쓴다. [점수 제출 요청 제한 결정](decisions/014-점수-제출-요청-제한.md)
 
@@ -81,6 +81,8 @@ sequenceDiagram
     actor Game as 게임
     actor Operator as 운영자
     participant API as 게임 서버
+    participant DTO as ValidationPipe와 DTO
+    participant Scores as ScoresService
     participant DB as PostgreSQL
     participant Redis
 
@@ -93,7 +95,12 @@ sequenceDiagram
         alt 한도 초과
             API-->>Game: 429와 Retry-After
         else 한도 이하 또는 Redis 장애
-            API->>API: 형식 검증, score ≤ maxScore, metadata ≤ 1,024바이트
+            API->>DTO: 입력 형식과 metadata 검사
+            DTO-->>API: 검증된 입력 또는 400
+            opt 입력 형식 통과
+                API->>Scores: 게임별 점수 상한과 판 시작 토큰 확인
+                Scores-->>API: 제출 진행 또는 오류
+            end
             alt 검증 실패
                 API-->>Game: 400
             else 통과
@@ -115,7 +122,9 @@ sequenceDiagram
     end
 
     Game->>API: GET /rankings?limit=10&playerId=player-1 (X-Game-Key)
-    API->>DB: 키 해시로 게임 조회, 마지막 기록 ID 확인
+    API->>DB: 키 해시로 게임 조회
+    API->>DTO: limit과 playerId 검증
+    API->>DB: 마지막 기록 ID 확인
     alt Redis에 최신 랭킹이 있음
         API->>Redis: Top N과 내 순위 읽기
         API->>DB: 기록 ID로 원점수와 메타데이터 읽기

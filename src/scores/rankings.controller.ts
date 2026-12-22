@@ -6,7 +6,7 @@ import {
   GameOriginGuard,
 } from "../games/game-key.guard";
 import { GamePreflight } from "./game-preflight";
-import { parseRankingQuery } from "./ranking";
+import { RankingQueryDto } from "./ranking-query.dto";
 import { RankingsService, type Rankings } from "./rankings.service";
 
 @Controller("rankings")
@@ -19,7 +19,10 @@ export class RankingsController {
   @Get()
   @UseGuards(GameKeyGuard, GameOriginGuard)
   @Header("Cache-Control", "no-store")
-  get(@CurrentGame() game: Game, @Query() query: unknown): Promise<Rankings> {
-    return this.rankings.get(game, parseRankingQuery(query));
+  get(
+    @CurrentGame() game: Game,
+    @Query() query: RankingQueryDto,
+  ): Promise<Rankings> {
+    return this.rankings.get(game, query);
   }
 }
