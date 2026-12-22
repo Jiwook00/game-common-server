@@ -250,12 +250,16 @@ describe("P 첫 화면의 공개 랭킹", () => {
     for (let index = 0; index < 12; index += 1) {
       await submit(reactionKey, `p${String(index)}`, 100 + index);
     }
-    const ten = await read(reactionId, "?limit=10").expect(200);
+    const ten = await read(reactionId, "?limit=10&utm=1").expect(200);
     expect((ten.body as { rankings: unknown[] }).rankings).toHaveLength(10);
     const five = await read(reactionId).expect(200);
     expect((five.body as { rankings: unknown[] }).rankings).toHaveLength(5);
-    for (const limit of ["0", "11", "abc", "-1"]) {
-      await read(reactionId, `?limit=${limit}`).expect(400);
+    for (const limit of ["0", "11", "abc", "-1", "1e1"]) {
+      await read(reactionId, `?limit=${limit}`).expect(400, {
+        statusCode: 400,
+        error: "Bad Request",
+        message: "limit은 1~10 사이의 정수여야 한다",
+      });
     }
   });
 

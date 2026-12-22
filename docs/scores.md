@@ -38,6 +38,8 @@
 2. 판이 끝나면 `POST /scores`에 `sessionToken`을 함께 보낸다. 판 ID가 `requestId`가 되므로 `requestId`는 생략하거나 `sessionId`와 같게 보낸다.
 3. 토큰이 없거나 다른 게임의 것이거나 서명이 틀리면, 시작한 지 `sessionMinMs`가 안 지났거나 1시간이 넘었으면 400이다. 같은 토큰을 다시 보내면 처음 기록을 200으로 돌려준다(한 판에 한 번).
 
+서버는 키·출처·요청 제한을 먼저 확인한다. 본문이 JSON 객체이면 토큰을 켠 게임의 토큰과 요청 ID를 먼저 대조하고, 이후 플레이어 ID·점수·메타데이터를 검사한다. 점수 오류는 게임별 범위를 안내하고 메타데이터 오류보다 먼저 응답한다. 추가 바디 필드는 무시한다.
+
 `SESSION_TOKEN_SECRET`이 없는 서버에서 켠 게임의 시작·제출은 503이다. 켜고 끄는 방법은 [게임 등록](game-registration.md#판-시작-토큰-켜기)에 있다.
 
 ## 랭킹 조회
@@ -95,12 +97,12 @@ sequenceDiagram
         alt 한도 초과
             API-->>Game: 429와 Retry-After
         else 한도 이하 또는 Redis 장애
-            API->>DTO: 입력 형식과 metadata 검사
-            DTO-->>API: 검증된 입력 또는 400
-            opt 입력 형식 통과
-                API->>Scores: 게임별 점수 상한과 판 시작 토큰 확인
-                Scores-->>API: 제출 진행 또는 오류
+            API->>DTO: 본문이 JSON 객체인지 확인
+            opt 토큰을 켠 게임
+                API->>Scores: 판 시작 토큰과 요청 ID 확인
             end
+            API->>DTO: 입력 형식과 metadata 검사
+            API->>Scores: 게임별 점수 상한 확인
             alt 검증 실패
                 API-->>Game: 400
             else 통과

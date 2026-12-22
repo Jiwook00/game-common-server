@@ -155,25 +155,41 @@ describe("B 점수 제출과 기록", () => {
           allowedOrigins: [],
           sessionMinMs: null,
         },
-        { playerId: "player", requestId: "above-max", score: 1001 },
+        {
+          playerId: "player",
+          requestId: "above-max",
+          score: 1001,
+          metadata: null,
+          sessionStartedAt: null,
+        },
       ),
     ).rejects.toMatchObject({ message: "score는 0~1000 사이의 정수여야 한다" });
     expect(await count()).toBe(0);
   });
 
-  it("B2 DTO가 추가 필드와 문자열 점수를 400 문자열 오류로 거절한다", async () => {
+  it("B2 점수 형식 오류는 게임별 범위를 문자열로 알리고 추가 필드는 무시한다", async () => {
     const input = { playerId: "player", requestId: "dto-boundary", score: 1 };
-    await submit(highKey, { ...input, extra: true }).expect(400, {
+    for (const score of [-1, 1.5, "1"]) {
+      await submit(highKey, { ...input, score }).expect(400, {
+        statusCode: 400,
+        error: "Bad Request",
+        message: "score는 0~1000 사이의 정수여야 한다",
+      });
+    }
+    await submit(highKey, { ...input, score: 1001, metadata: [] }).expect(400, {
       statusCode: 400,
       error: "Bad Request",
-      message: "property extra should not exist",
+      message: "score는 0~1000 사이의 정수여야 한다",
     });
-    await submit(highKey, { ...input, score: "1" }).expect(400, {
+    await submit(highKey, { ...input, requestId: "!" }).expect(400, {
       statusCode: 400,
       error: "Bad Request",
-      message: "score는 0 이상의 정수여야 한다",
+      message:
+        "requestId는 1~128자이고 영문, 숫자, _ . : @ - 로 이루어져야 한다",
     });
     expect(await count()).toBe(0);
+    await submit(highKey, { ...input, extra: true }).expect(201);
+    await rankings(highKey, "?utm=1&limit=1").expect(200);
   });
 
   it("B6 메타데이터의 임의 JSON 키를 검증하고 그대로 보존한다", async () => {

@@ -6,6 +6,7 @@ import { RankingsController } from "./rankings.controller";
 import { RankingsService } from "./rankings.service";
 import { ScoreModerationController } from "./score-moderation.controller";
 import { ScoreModerationService } from "./score-moderation.service";
+import { ScoreSubmissionPipe } from "./score-submission.pipe";
 import { ScoresController } from "./scores.controller";
 import { ScoresService } from "./scores.service";
 
@@ -21,6 +22,7 @@ import { ScoresService } from "./scores.service";
     RankingsService,
     RankingCache,
     ScoreModerationService,
+    ScoreSubmissionPipe,
   ],
   exports: [RankingsService],
 })

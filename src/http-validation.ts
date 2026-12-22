@@ -3,17 +3,36 @@ import {
   ValidationPipe,
   type ArgumentMetadata,
 } from "@nestjs/common";
-import { ScoreSubmissionDto } from "./scores/score-submission.dto";
+import { RegisterGameDto } from "./games/game.dto";
+
+export class InvalidDtoException extends BadRequestException {
+  constructor(
+    readonly property: string | undefined,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+export function requireJsonObject(
+  value: unknown,
+  message: string,
+): Record<string, unknown> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new BadRequestException(message);
+  }
+  return value as Record<string, unknown>;
+}
 
 export class HttpValidationPipe extends ValidationPipe {
   constructor() {
     super({
       whitelist: true,
-      forbidNonWhitelisted: true,
       transform: true,
-      exceptionFactory: (errors) =>
-        new BadRequestException(
-          Object.values(errors[0]?.constraints ?? {})[0] ??
+      exceptionFactory: ([error]) =>
+        new InvalidDtoException(
+          error?.property,
+          Object.values(error?.constraints ?? {})[0] ??
             "요청 값이 올바르지 않다",
         ),
     });
@@ -23,24 +42,8 @@ export class HttpValidationPipe extends ValidationPipe {
     value: unknown,
     metadata: ArgumentMetadata,
   ): Promise<unknown> {
-    if (metadata.metatype === ScoreSubmissionDto) {
-      if (typeof value !== "object" || value === null || Array.isArray(value)) {
-        throw new BadRequestException("점수를 JSON 객체로 보내야 한다");
-      }
-      const {
-        metadata: scoreMetadata,
-        sessionToken,
-        ...fields
-      } = value as Record<string, unknown>;
-      // 임의 JSON과 토큰은 DTO 필드로 옮기되 변환기가 그 안의 값을 바꾸지 않게 한다.
-      return super.transform(
-        {
-          ...fields,
-          metadata: () => scoreMetadata,
-          sessionToken: () => sessionToken,
-        },
-        metadata,
-      );
+    if (metadata.metatype === RegisterGameDto) {
+      requireJsonObject(value, "게임 정보를 JSON 객체로 보내야 한다");
     }
     return super.transform(value, metadata);
   }

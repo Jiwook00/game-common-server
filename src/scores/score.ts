@@ -7,11 +7,16 @@ export const REQUEST_ID = /^[A-Za-z0-9_.:@-]{1,128}$/;
 
 export interface ScoreSubmission {
   playerId: string;
-  requestId?: string;
+  requestId: string;
   score: number;
-  metadata?: Record<string, unknown>;
-  sessionToken?: unknown;
+  metadata: Record<string, unknown> | null;
+  sessionStartedAt: Date | null;
 }
+
+export function scoreRangeMessage(maxScore: number): string {
+  return `score는 0~${String(maxScore)} 사이의 정수여야 한다`;
+}
+
 @ValidatorConstraint()
 export class MetadataConstraint {
   validate(value: unknown): boolean {
