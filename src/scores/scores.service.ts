@@ -1,12 +1,21 @@
 import { isDeepStrictEqual } from "node:util";
-import { ConflictException, Inject, Injectable } from "@nestjs/common";
+import {
+  BadRequestException,
+  ConflictException,
+  Inject,
+  Injectable,
+} from "@nestjs/common";
 import { and, eq, sql } from "drizzle-orm";
 import { DATABASE, type Database } from "../db/database.module";
 import { scores } from "../db/schema";
 import type { Game } from "../games/game";
+import {
+  SessionTokens,
+  type VerifiedSession,
+} from "../sessions/session-tokens.service";
 import { RankingCache } from "./ranking-cache";
 import { revisionFrom } from "./ranking-records";
-import type { ScoreSubmission } from "./score";
+import { scoreRangeMessage, type ScoreSubmission } from "./score";
 
 const scoreFields = {
   playerId: scores.playerId,
@@ -29,7 +38,29 @@ export class ScoresService {
   constructor(
     @Inject(DATABASE) private readonly db: Database,
     private readonly rankings: RankingCache,
+    private readonly sessions: SessionTokens,
   ) {}
+
+  verifySubmissionSession(
+    game: Game,
+    requestId: unknown,
+    sessionToken: unknown,
+  ): VerifiedSession | null {
+    if (game.sessionMinMs === null) return null;
+    const session = this.sessions.verify(game, game.sessionMinMs, sessionToken);
+    if (requestId !== undefined && requestId !== session.sessionId) {
+      throw new BadRequestException(
+        "requestId는 판 시작 토큰의 판 ID와 같아야 한다. 생략해도 된다",
+      );
+    }
+    return session;
+  }
+
+  checkMaxScore(game: Game, score: number): void {
+    if (score > game.maxScore) {
+      throw new BadRequestException(scoreRangeMessage(game.maxScore));
+    }
+  }
 
   /**
    * 점수를 기록한다. 같은 (게임, 요청 ID)는 DB 고유 제약이 한 번만 받아 주고,
@@ -39,6 +70,8 @@ export class ScoresService {
     game: Game,
     submission: ScoreSubmission,
   ): Promise<{ score: StoredScore; created: boolean }> {
+    const { requestId } = submission;
+    this.checkMaxScore(game, submission.score);
     // 저장과 재전송 비교에 같은 직렬화를 쓴다. JSON.stringify는 -0을 0으로 쓴다
     const metadata =
       submission.metadata === null ? null : JSON.stringify(submission.metadata);
@@ -59,7 +92,7 @@ export class ScoresService {
         SELECT id, last_score_id, moderation_revision FROM games WHERE id = ${game.id} FOR NO KEY UPDATE
       ), recorded AS (
         INSERT INTO scores (game_id, player_id, request_id, score, metadata, session_started_at)
-        SELECT id, ${submission.playerId}, ${submission.requestId}, ${submission.score}, ${metadata}::jsonb,
+        SELECT id, ${submission.playerId}, ${requestId}, ${submission.score}, ${metadata}::jsonb,
                ${submission.sessionStartedAt?.toISOString() ?? null}::timestamptz
         FROM locked
         ON CONFLICT (game_id, request_id) DO NOTHING
@@ -88,12 +121,7 @@ export class ScoresService {
     const [existing] = await this.db
       .select(scoreFields)
       .from(scores)
-      .where(
-        and(
-          eq(scores.gameId, game.id),
-          eq(scores.requestId, submission.requestId),
-        ),
-      );
+      .where(and(eq(scores.gameId, game.id), eq(scores.requestId, requestId)));
     if (existing === undefined) {
       throw new Error("충돌한 점수 기록을 찾지 못했다");
     }

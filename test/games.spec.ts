@@ -94,6 +94,22 @@ describe("게임 등록과 키 발급, 브라우저 연결", () => {
     return key === undefined ? action : action.set("X-Game-Key", key);
   }
 
+  it("A6 등록은 배열이나 없는 본문을 기존 오류로 거절하고 추가 필드는 무시한다", async () => {
+    const error = {
+      statusCode: 400,
+      error: "Bad Request",
+      message: "게임 정보를 JSON 객체로 보내야 한다",
+    };
+    await admin(server.post(adminPath)).send([game]).expect(400, error);
+    await admin(server.post(adminPath)).send([]).expect(400, error);
+    await admin(server.post(adminPath)).expect(400, error);
+    await admin(server.post(adminPath)).type("json").send("null").expect(400);
+    const response = await admin(server.post(adminPath))
+      .send({ ...game, extra: true })
+      .expect(201);
+    expect(response.body).not.toHaveProperty("extra");
+  });
+
   it("A1 등록과 재발급 응답에만 원문을 주고 DB에는 최신 해시만 남긴다", async () => {
     const first = await register();
     const assertStored = async (key: string) => {

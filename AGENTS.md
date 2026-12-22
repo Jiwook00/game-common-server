@@ -60,7 +60,7 @@ Claude Code, Codex 등 여러 에이전트가 이 파일을 공통 지침으로 
 
 ## 자동 검사
 
-- TypeScript `strict`, `noUncheckedIndexedAccess`. `any` 대신 경계(요청 본문, 외부 응답)에서 `unknown`을 받아 검증한다
+- TypeScript `strict`, `noUncheckedIndexedAccess`. HTTP 요청은 DTO와 전역 `ValidationPipe`로 검증한다. 외부 응답처럼 DTO로 검증하지 않는 경계에서는 `any` 대신 `unknown`을 받아 검증한다
 - ESLint(typescript-eslint `strictTypeChecked`). 규칙을 끄려면 그 줄에 이유를 쓴다
 - 포맷은 Prettier가 정한다. 줄바꿈을 손으로 맞추지 않는다
 - 커밋 전 훅(husky + lint-staged)이 바뀐 파일의 포맷·린트와 시크릿을 검사한다. 훅을 건너뛰지 않는다(`--no-verify` 금지). CI가 같은 검사를 다시 한다

@@ -60,7 +60,7 @@ sequenceDiagram
     actor Game as 브라우저 게임
 
     Admin->>API: 관리자 토큰과 허용 출처 목록으로 게임 등록
-    API->>API: 설정 검증 및 게임 키 생성
+    API->>API: ValidationPipe로 설정 DTO 검증, 서비스에서 게임 키 생성
     API->>DB: 게임 설정과 키 해시 저장
     API-->>Admin: 게임 정보와 키 원문을 한 번 반환
     Admin->>Game: 게임 연결 설정에 키 저장

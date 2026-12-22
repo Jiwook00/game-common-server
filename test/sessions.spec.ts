@@ -140,6 +140,25 @@ describe("S 판 시작 토큰", () => {
 
   const play = { playerId: "kim", score: 250 };
 
+  it("S3 켠 게임은 잘못된 요청 ID 형식도 판 ID 불일치로 거절한다", async () => {
+    const { sessionToken } = aged(on.id, 61_000);
+    await submit(on.key, { ...play, sessionToken, requestId: "!" }).expect(
+      400,
+      {
+        statusCode: 400,
+        error: "Bad Request",
+        message:
+          "requestId는 판 시작 토큰의 판 ID와 같아야 한다. 생략해도 된다",
+      },
+    );
+    await submit(on.key, { ...play, score: -1 }).expect(400, {
+      statusCode: 400,
+      error: "Bad Request",
+      message: "sessionToken이 없거나 이 게임의 올바른 토큰이 아니다",
+    });
+    expect(await count()).toBe(0);
+  });
+
   it("S1 켠 게임이 판을 시작하고 최소 시간이 지난 뒤 제출하면 판 ID로 기록한다", async () => {
     const started = await start(on.key).expect(201);
     const body = started.body as {

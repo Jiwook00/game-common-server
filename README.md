@@ -56,11 +56,13 @@ sequenceDiagram
     Game->>API: POST /scores (X-Game-Key, requestId, score)
     API->>Redis: 키 확인(캐시 60초)
     Note over API,DB: 캐시에 없으면 DB에서 키 해시로 확인
+    API->>API: 점수 DTO 검증 및 게임별 상한·판 시작 토큰 확인
     API->>DB: 점수 기록. 같은 requestId는 한 건만
     API->>Redis: 랭킹 갱신(실패해도 제출은 성공)
     API-->>Game: 201 (재전송은 200)
 
     Game->>API: GET /rankings?playerId=…
+    API->>API: 랭킹 쿼리 DTO 검증
     API->>DB: 게임의 마지막 기록 ID
     alt Redis가 최신이다
         API->>Redis: Top N과 내 순위

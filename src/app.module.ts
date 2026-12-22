@@ -1,8 +1,10 @@
 import { Module, type DynamicModule } from "@nestjs/common";
+import { APP_PIPE } from "@nestjs/core";
 import type { AppConfig } from "./config/config";
 import { ConfigModule } from "./config/config.module";
 import { DatabaseModule } from "./db/database.module";
 import { GamesModule } from "./games/games.module";
+import { HttpValidationPipe } from "./http-validation";
 import { HealthModule } from "./health/health.module";
 import { PublicRankingsModule } from "./public-rankings/public-rankings.module";
 import { RedisModule } from "./redis/redis.module";
@@ -15,6 +17,7 @@ export class AppModule {
   static forRoot(config: AppConfig): DynamicModule {
     return {
       module: AppModule,
+      providers: [{ provide: APP_PIPE, useClass: HttpValidationPipe }],
       imports: [
         ConfigModule.forRoot(config),
         DatabaseModule,
