@@ -46,7 +46,10 @@ export class ScoreModerationService {
       ${games.sessionMinMs} IS NOT NULL AND ${elapsed} < ${games.flagMinDurationMs}, false
     )`;
     const highScore = sql<boolean>`COALESCE(
-      ${scores.score}::bigint * 100 >= ${games.maxScore}::bigint * ${games.flagMaxScorePercent}, false
+      CASE WHEN ${games.scoreOrder} = 'asc'
+        THEN ${scores.score}::bigint * 100 <= ${games.maxScore}::bigint * (100 - ${games.flagMaxScorePercent})
+        ELSE ${scores.score}::bigint * 100 >= ${games.maxScore}::bigint * ${games.flagMaxScorePercent}
+      END, false
     )`;
     return this.db
       .select({
